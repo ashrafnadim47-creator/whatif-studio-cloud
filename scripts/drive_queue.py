@@ -191,6 +191,10 @@ def dest_for_episode_file(engine: Path, name: str) -> Path:
 def cmd_find_next(_args):
     m = mode()
     print(f"[Queue] Transport mode: {m}")
+    _, hist = _load_yt_history()
+    seen_ids = {h.get("folder_id") for h in hist if h.get("folder_id")}
+    seen_eps = {h.get("episode_id") for h in hist if h.get("episode_id")}
+
     if m == "sa":
         drive = get_drive()
         folders = sa_list_children(drive, QUEUE_FOLDER_ID, f"mimeType = '{FOLDER_MIME}'")
@@ -200,6 +204,10 @@ def cmd_find_next(_args):
             print("[Queue] No episode folders waiting in queue/.")
             write_gh_output({"found": "false", "transport": m})
             return
+        if res["id"] in seen_ids or res["name"] in seen_eps:
+            print(f"[Queue] Episode {res['name']} already uploaded in history_whatif.json — skipping.")
+            write_gh_output({"found": "false", "transport": m})
+            return
         print(f"[Queue] Found episode: {res['name']} (ID: {res['id']})")
         write_gh_output({"found": "true", "episode_id": res["name"], "episode_folder_id": res["id"], "transport": m})
         return
@@ -207,8 +215,9 @@ def cmd_find_next(_args):
         folders = [e for e in public_list_folder(QUEUE_FOLDER_ID) if e["mimeType"] == FOLDER_MIME]
         folders.sort(key=lambda x: x["name"])
 
+    folders = [f for f in folders if f["id"] not in seen_ids and f["name"] not in seen_eps]
     if not folders:
-        print("[Queue] No episode folders waiting in queue/.")
+        print("[Queue] No unprocessed episode folders waiting in queue/.")
         write_gh_output({"found": "false", "transport": m})
         return
     ep = folders[0]
@@ -346,27 +355,22 @@ def cmd_upload_ready(args):
         if meta and meta.exists():
             sa_upload_file(drive, READY_FOLDER_ID, meta, "application/json")
     elif m == "bridge":
-        b64 = base64.b64encode(video.read_bytes()).decode("ascii")
-        res = bridge_post({
-            "action": "upload_file",
-            "folderId": READY_FOLDER_ID,
-            "name": video.name,
-            "mimeType": "video/mp4",
-            "base64": b64,
-        })
-        if not res.get("success"):
-            raise RuntimeError(f"Bridge upload failed: {res}")
-        link = res.get("webViewLink") or f"https://drive.google.com/file/d/{res['fileId']}/view"
-        print(f"[Upload/Bridge] {video.name} -> {link}")
-        write_gh_output({"ready_file_id": res["fileId"], "ready_link": link})
+        # Avoid Apps Script Web App payload/timeout limit on large MP4s.
+        # FINAL.mp4 is uploaded directly to YouTube via resumable API + saved as GH artifact.
+        print(f"[Upload/Bridge] Skipping large MP4 ({video.stat().st_size / (1024*1024):.1f} MB) via Apps Script Bridge (avoids 7MB limit). Uploading directly to YouTube instead.")
+        write_gh_output({"ready_link": "uploaded-directly-to-youtube"})
         if meta and meta.exists():
-            bridge_post({
-                "action": "upload_file",
-                "folderId": READY_FOLDER_ID,
-                "name": meta.name,
-                "mimeType": "application/json",
-                "base64": base64.b64encode(meta.read_bytes()).decode("ascii"),
-            })
+            try:
+                bridge_post({
+                    "action": "upload_file",
+                    "folderId": READY_FOLDER_ID,
+                    "name": f"{video.stem}_meta.json",
+                    "mimeType": "application/json",
+                    "base64": base64.b64encode(meta.read_bytes()).decode("ascii"),
+                })
+                print("[Upload/Bridge] Uploaded small meta JSON to ready/.")
+            except Exception as e:
+                print(f"[Upload/Bridge] meta JSON note: {e}")
     else:
         print("[Upload/Public] No write secret configured (GOOGLE_SERVICE_ACCOUNT_JSON or WHATIF_BRIDGE_URL). Skipping Drive ready/ upload — FINAL.mp4 is saved as GitHub Actions artifact!")
         write_gh_output({"ready_link": "artifact-only (set GOOGLE_SERVICE_ACCOUNT_JSON or WHATIF_BRIDGE_URL)"})
@@ -420,55 +424,153 @@ def cmd_move_done(args):
         print("[Move/Public] Read-only mode — leaving episode folder in queue/ until write secret is configured.")
 
 
-def cmd_upload_youtube_private(args):
+def _load_yt_history():
+    hp = Path(os.environ.get("HISTORY_FILE", "history_whatif.json"))
+    if hp.exists():
+        try:
+            return hp, json.loads(hp.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return hp, []
+
+
+def _get_youtube_service():
     from google.oauth2.credentials import Credentials
     from googleapiclient.discovery import build
-    from googleapiclient.http import MediaFileUpload
-
     cid = os.environ.get("YT_CLIENT_ID", "").strip()
     csec = os.environ.get("YT_CLIENT_SECRET", "").strip()
     rtok = os.environ.get("YT_REFRESH_TOKEN", "").strip()
     if not (cid and csec and rtok):
-        print("[YouTube] Secrets not configured — skipping private YouTube upload.")
-        return
-
-    meta = json.loads(Path(args.meta).read_text(encoding="utf-8")) if Path(args.meta).exists() else {}
-    yt_meta = meta.get("youtube", meta)
-    title = (yt_meta.get("title") or meta.get("title") or args.episode_id)[:100]
-    desc = yt_meta.get("description") or meta.get("description") or ""
-    tags = yt_meta.get("tags") or meta.get("tags") or ["shorts", "whatif", "hindi", "animation"]
-
+        return None
     creds = Credentials(
         token=None,
         refresh_token=rtok,
         token_uri="https://oauth2.googleapis.com/token",
         client_id=cid,
         client_secret=csec,
-        scopes=["https://www.googleapis.com/auth/youtube", "https://www.googleapis.com/auth/youtube.upload"],
+        scopes=[
+            "https://www.googleapis.com/auth/youtube",
+            "https://www.googleapis.com/auth/youtube.upload",
+        ],
     )
-    yt = build("youtube", "v3", credentials=creds, cache_discovery=False)
+    return build("youtube", "v3", credentials=creds, cache_discovery=False)
+
+
+def _upload_youtube_with_privacy(args, privacy_status: str):
+    import datetime
+    from googleapiclient.http import MediaFileUpload
+
+    yt = _get_youtube_service()
+    if not yt:
+        print(f"[YouTube] Secrets not configured — skipping {privacy_status} upload.")
+        return
+
+    try:
+        ch = yt.channels().list(part="snippet", mine=True).execute()["items"][0]
+        print(f"[YouTube] Target channel verified: {ch['snippet']['title']} (ID: {ch['id']})")
+    except Exception as e:
+        print(f"[YouTube] Channel lookup note: {e}")
+
+    meta = json.loads(Path(args.meta).read_text(encoding="utf-8")) if args.meta and Path(args.meta).exists() else {}
+    yt_meta = meta.get("youtube", meta)
+    title = (yt_meta.get("title") or meta.get("title") or args.episode_id)[:100]
+    desc = yt_meta.get("description") or meta.get("description") or ""
+    tags = yt_meta.get("tags") or meta.get("tags") or ["shorts", "whatif", "kyahoagar", "hindi", "3danimation"]
+
     body = {
         "snippet": {
             "title": title,
             "description": desc,
             "tags": tags,
             "categoryId": str(yt_meta.get("category_id", "24")),
+            "defaultLanguage": "hi",
+            "defaultAudioLanguage": "hi",
         },
-        # SAFETY: NEVER auto-publish as public
         "status": {
-            "privacyStatus": "private",
+            "privacyStatus": privacy_status,
             "selfDeclaredMadeForKids": False,
             "containsSyntheticMedia": True,
         },
     }
-    media = MediaFileUpload(str(args.video), mimetype="video/mp4", resumable=True)
+    media = MediaFileUpload(str(args.video), chunksize=-1, mimetype="video/mp4", resumable=True)
     req = yt.videos().insert(part="snippet,status", body=body, media_body=media)
     resp = None
     while resp is None:
         _, resp = req.next_chunk()
     vid_id = resp["id"]
-    print(f"[YouTube] Uploaded PRIVATE draft: https://youtube.com/watch?v={vid_id}")
+    print(f"[YouTube] Uploaded ({privacy_status.upper()}): https://youtube.com/shorts/{vid_id}")
     write_gh_output({"youtube_video_id": vid_id})
+
+    hp, hist = _load_yt_history()
+    hist.append({
+        "episode_id": args.episode_id,
+        "folder_id": getattr(args, "folder_id", ""),
+        "yt_video_id": vid_id,
+        "title": title,
+        "published": (privacy_status == "public"),
+        "uploaded_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+    })
+    hp.write_text(json.dumps(hist[-200:], indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def cmd_upload_youtube_private(args):
+    _upload_youtube_with_privacy(args, "private")
+
+
+def cmd_upload_youtube_unlisted(args):
+    _upload_youtube_with_privacy(args, "unlisted")
+
+
+def cmd_publish_youtube_pending(_args):
+    import time
+    hp, hist = _load_yt_history()
+    pending = [h for h in hist if h.get("yt_video_id") and h.get("published") is False]
+    if not pending:
+        print("[YouTube] No unlisted WhatIf videos waiting to be made public.")
+        return
+    yt = _get_youtube_service()
+    if not yt:
+        raise RuntimeError("Missing YouTube secrets (YT_CLIENT_ID / YT_CLIENT_SECRET / YT_REFRESH_TOKEN).")
+    pub_count, failed = 0, []
+    for item in pending:
+        vid_id = item["yt_video_id"]
+        ok = False
+        last_err = None
+        for attempt in range(1, 4):
+            try:
+                yt.videos().update(
+                    part="status",
+                    body={
+                        "id": vid_id,
+                        "status": {
+                            "privacyStatus": "public",
+                            "selfDeclaredMadeForKids": False,
+                            "containsSyntheticMedia": True,
+                        },
+                    },
+                ).execute()
+                item["published"] = True
+                hp.write_text(json.dumps(hist[-200:], indent=2, ensure_ascii=False), encoding="utf-8")
+                print(f"[YouTube] LIVE PUBLIC: https://youtube.com/shorts/{vid_id}")
+                pub_count += 1
+                ok = True
+                break
+            except Exception as e:
+                err_s = str(e)
+                if "404" in err_s or "videoNotFound" in err_s:
+                    print(f"[YouTube] Video {vid_id} deleted (404). Marking published=True to skip.")
+                    item["published"] = True
+                    hp.write_text(json.dumps(hist[-200:], indent=2, ensure_ascii=False), encoding="utf-8")
+                    ok = True
+                    break
+                last_err = e
+                print(f"[YouTube] Retry {attempt}/3 failed for {vid_id}: {e}")
+                time.sleep(3 * attempt)
+        if not ok:
+            failed.append((vid_id, str(last_err)))
+    print(f"[YouTube] Publish summary: {pub_count} made public, {len(failed)} failed.")
+    if failed:
+        raise RuntimeError(f"Failed to publish videos: {failed}")
 
 
 def cmd_notify_telegram(args):
@@ -514,6 +616,15 @@ def main():
     s_yt.add_argument("--video", required=True)
     s_yt.add_argument("--meta", required=True)
     s_yt.add_argument("--episode-id", required=True)
+    s_yt.add_argument("--folder-id", default="")
+
+    s_ytu = sub.add_parser("upload-youtube-unlisted")
+    s_ytu.add_argument("--video", required=True)
+    s_ytu.add_argument("--meta", required=True)
+    s_ytu.add_argument("--episode-id", required=True)
+    s_ytu.add_argument("--folder-id", default="")
+
+    sub.add_parser("publish-youtube-pending")
 
     s_tg = sub.add_parser("notify-telegram")
     s_tg.add_argument("--message", required=True)
@@ -526,6 +637,8 @@ def main():
         "upload-error": cmd_upload_error,
         "move-done": cmd_move_done,
         "upload-youtube-private": cmd_upload_youtube_private,
+        "upload-youtube-unlisted": cmd_upload_youtube_unlisted,
+        "publish-youtube-pending": cmd_publish_youtube_pending,
         "notify-telegram": cmd_notify_telegram,
     }
     dispatch[args.cmd](args)

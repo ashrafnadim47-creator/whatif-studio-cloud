@@ -1,0 +1,50 @@
+name: WhatIf Studio Publish Public (8:30 PM IST)
+
+on:
+  schedule:
+    # 8:30 PM IST = 15:00 UTC (prime Hindi Shorts peak time)
+    - cron: "0 15 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: whatif-studio-publish
+  cancel-in-progress: false
+
+jobs:
+  make-public:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Google API deps
+        run: pip install --quiet google-api-python-client google-auth
+
+      - name: Publish ALL pending unlisted videos to PUBLIC
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID_WHATIF }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET_WHATIF }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN_WHATIF }}
+          HISTORY_FILE: "history_whatif.json"
+        run: python3 scripts/drive_queue.py publish-youtube-pending
+
+      - name: Commit & push updated history_whatif.json
+        if: always()
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          git add history_whatif.json || true
+          if ! git diff --staged --quiet; then
+            git commit -m "chore: mark WhatIf Studio videos public [skip ci]"
+            for i in 1 2 3 4 5; do
+              git pull --rebase origin main || true
+              git push origin main && break
+              sleep $(( (RANDOM % 4) + 2 ))
+            done
+          fi

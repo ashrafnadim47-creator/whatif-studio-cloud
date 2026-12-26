@@ -13,6 +13,9 @@ on:
         required: false
         default: "4"
 
+permissions:
+  contents: write
+
 concurrency:
   group: whatif-studio-render
   cancel-in-progress: false
@@ -270,7 +273,21 @@ jobs:
             --video "output/${{ needs.prepare.outputs.episode_id }}_FINAL.mp4" \
             --meta "engine/work/meta.json"
 
-      - name: Move episode folder queue/ -> done/
+      - name: Upload directly to YouTube WhatIf Studio Hindi (UNLISTED)
+        id: ytupload
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID_WHATIF }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET_WHATIF }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN_WHATIF }}
+          HISTORY_FILE: "history_whatif.json"
+        run: |
+          python3 scripts/drive_queue.py upload-youtube-unlisted \
+            --video "output/${{ needs.prepare.outputs.episode_id }}_FINAL.mp4" \
+            --meta "engine/work/meta.json" \
+            --episode-id "${{ needs.prepare.outputs.episode_id }}" \
+            --folder-id "${{ needs.prepare.outputs.episode_folder_id }}"
+
+      - name: Move episode folder queue/ -> done/ (only after YouTube upload succeeds)
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
           WHATIF_BRIDGE_URL: ${{ secrets.WHATIF_BRIDGE_URL }}
@@ -279,17 +296,20 @@ jobs:
           python3 scripts/drive_queue.py move-done \
             --folder-id "${{ needs.prepare.outputs.episode_folder_id }}"
 
-      - name: Optional — Upload YouTube PRIVATE draft (never public)
-        if: ${{ vars.ENABLE_YT_PRIVATE_UPLOAD == 'true' }}
-        env:
-          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID_WHATIF }}
-          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET_WHATIF }}
-          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN_WHATIF }}
+      - name: Persist history_whatif.json to repo
+        if: always()
         run: |
-          python3 scripts/drive_queue.py upload-youtube-private \
-            --video "output/${{ needs.prepare.outputs.episode_id }}_FINAL.mp4" \
-            --meta "engine/work/meta.json" \
-            --episode-id "${{ needs.prepare.outputs.episode_id }}"
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          git add history_whatif.json || true
+          if ! git diff --staged --quiet; then
+            git commit -m "chore: record WhatIf Studio unlisted upload [skip ci]"
+            for i in 1 2 3 4 5; do
+              git pull --rebase origin main || true
+              git push origin main && break
+              sleep $(( (RANDOM % 4) + 2 ))
+            done
+          fi
 
       - name: Optional — Telegram notification
         env:
@@ -297,4 +317,4 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
           python3 scripts/drive_queue.py notify-telegram \
-            --message "WhatIf Studio rendered: ${{ needs.prepare.outputs.episode_id }}_FINAL.mp4 -> ${{ steps.upload.outputs.ready_link }}"
+            --message "WhatIf Studio uploaded (UNLISTED): ${{ needs.prepare.outputs.episode_id }} -> https://youtube.com/shorts/${{ steps.ytupload.outputs.youtube_video_id }}"
