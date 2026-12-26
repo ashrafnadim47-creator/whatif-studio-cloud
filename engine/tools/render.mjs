@@ -1,6 +1,6 @@
 // Renders the film. Installs the render browser itself, because Remotion's own unpacking stops silently on Node.js 26.
 import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import {spawnSync} from 'node:child_process'; import {fileURLToPath} from 'node:url'; import {Readable} from 'node:stream';
-const ROOT = path.dirname(fileURLToPath(import.meta.url)); process.chdir(ROOT);
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'); process.chdir(ROOT);
 const cfg = JSON.parse(fs.readFileSync('render.json', 'utf8')), mode = process.argv[2] === 'test' ? 'test' : 'full', win = process.platform === 'win32', plat = win ? 'win64' : process.platform === 'darwin' ? (os.arch() === 'arm64' ? 'mac-arm64' : 'mac-x64') : 'linux64';
 const VER = '134.0.6998.35', name = 'chrome-headless-shell-' + plat, URL_ = process.env.SHELL_URL || `https://storage.googleapis.com/chrome-for-testing-public/${VER}/${plat}/${name}.zip`, dir = path.join(ROOT, 'browser'), exe = path.join(dir, name, 'chrome-headless-shell' + (win ? '.exe' : '')), ready = path.join(dir, 'ready.txt');
 const run = (c, a, o = {}) => spawnSync(c, a, {stdio: 'inherit', ...o});
