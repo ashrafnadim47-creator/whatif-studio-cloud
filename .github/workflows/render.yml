@@ -1,0 +1,300 @@
+name: WhatIf Studio Cloud Render Pipeline
+
+on:
+  repository_dispatch:
+    types: [new-episode]
+  schedule:
+    # Backup check every 3 hours (UTC)
+    - cron: "0 */3 * * *"
+  workflow_dispatch:
+    inputs:
+      chunks:
+        description: "Number of parallel render runners"
+        required: false
+        default: "4"
+
+concurrency:
+  group: whatif-studio-render
+  cancel-in-progress: false
+
+env:
+  QUEUE_FOLDER_ID: "1do9wQ78Roqf0e7J7rB_Ef2mI8QnwrLrj"
+  READY_FOLDER_ID: "1vZKa2m0UQTgvt8w4ZtezSWCA9A6UO4Yu"
+  DONE_FOLDER_ID:  "19uhxWwbteGVLexzTbSchtVl550zsQYd0"
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      found: ${{ steps.find.outputs.found }}
+      episode_id: ${{ steps.find.outputs.episode_id }}
+      episode_folder_id: ${{ steps.find.outputs.episode_folder_id }}
+      total_frames: ${{ steps.frames_sync.outputs.total_frames }}
+      matrix: ${{ steps.chunks.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Cache npm dependencies
+        uses: actions/cache@v4
+        with:
+          path: engine/node_modules
+          key: remotion-${{ hashFiles('engine/package-lock.json') }}
+
+      - name: Install Python, FFmpeg & Remotion deps
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          pip install --quiet numpy scipy google-api-python-client google-auth
+          cd engine
+          if [ ! -d node_modules/@remotion ]; then
+            npm ci
+          fi
+
+      - name: Find oldest unprocessed episode in Drive queue/
+        id: find
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          WHATIF_BRIDGE_URL: ${{ secrets.WHATIF_BRIDGE_URL }}
+          WHATIF_BRIDGE_SECRET: ${{ secrets.WHATIF_BRIDGE_SECRET }}
+        run: python3 scripts/drive_queue.py find-next
+
+      - name: Download episode files from Drive
+        id: dl
+        if: steps.find.outputs.found == 'true'
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          WHATIF_BRIDGE_URL: ${{ secrets.WHATIF_BRIDGE_URL }}
+          WHATIF_BRIDGE_SECRET: ${{ secrets.WHATIF_BRIDGE_SECRET }}
+        run: |
+          python3 scripts/drive_queue.py download \
+            --folder-id "${{ steps.find.outputs.episode_folder_id }}" \
+            --episode-id "${{ steps.find.outputs.episode_id }}" \
+            --engine-dir engine
+
+      - name: Apply optional episode overrides and sync frames
+        id: frames_sync
+        if: steps.find.outputs.found == 'true'
+        run: |
+          OV="overrides/${{ steps.find.outputs.episode_id }}"
+          if [ -d "$OV" ]; then
+            echo "Applying overrides from $OV"
+            [ -f "$OV/film.js" ] && cp -f "$OV/film.js" engine/src/film/film.js
+            [ -f "$OV/my_sfx.py" ] && cp -f "$OV/my_sfx.py" engine/work/my_sfx.py
+          fi
+          python3 scripts/sync_render_frames.py engine
+
+      - name: Mix voice + CC0 SFX (my_sfx.py)
+        if: steps.find.outputs.found == 'true'
+        run: |
+          set -o pipefail
+          if [ -f engine/work/my_sfx.py ]; then
+            (cd engine && python3 work/my_sfx.py) 2>&1 | tee sfx_log.txt
+          else
+            echo "No my_sfx.py found; skipping SFX mix."
+          fi
+
+      - name: Run Remotion shot check (scripts/check.mjs)
+        id: check
+        if: steps.find.outputs.found == 'true'
+        run: |
+          set -o pipefail
+          (cd engine && node scripts/check.mjs) 2>&1 | tee check_error.log
+
+      - name: Upload check/sfx error log on failure (keeps episode in queue/)
+        if: failure() && steps.find.outputs.found == 'true'
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          WHATIF_BRIDGE_URL: ${{ secrets.WHATIF_BRIDGE_URL }}
+          WHATIF_BRIDGE_SECRET: ${{ secrets.WHATIF_BRIDGE_SECRET }}
+        run: |
+          cat sfx_log.txt check_error.log 2>/dev/null > render_error.log || true
+          python3 scripts/drive_queue.py upload-error \
+            --folder-id "${{ steps.find.outputs.episode_folder_id }}" \
+            --log render_error.log
+
+      - name: Upload error log artifact on failure
+        if: failure() && steps.find.outputs.found == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: error-log-${{ steps.find.outputs.episode_id }}
+          path: |
+            sfx_log.txt
+            check_error.log
+            render_error.log
+          if-no-files-found: ignore
+
+      - name: Compute parallel frame chunks
+        id: chunks
+        if: steps.find.outputs.found == 'true'
+        run: |
+          python3 scripts/compute_chunks.py \
+            --total-frames "${{ steps.frames_sync.outputs.total_frames }}" \
+            --chunks "${{ github.event.inputs.chunks || '4' }}"
+
+      - name: Upload prepared episode bundle
+        if: steps.find.outputs.found == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: episode-bundle
+          path: |
+            engine/src/film/film.js
+            engine/public/
+            engine/work/
+            engine/out/Voice_and_SFX.mp3
+            engine/render.json
+          if-no-files-found: warn
+
+  render-chunk:
+    needs: prepare
+    if: needs.prepare.outputs.found == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: true
+      matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install system libs for headless Chrome + FFmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg unzip libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64
+
+      - name: Cache npm dependencies
+        uses: actions/cache@v4
+        with:
+          path: engine/node_modules
+          key: remotion-${{ hashFiles('engine/package-lock.json') }}
+
+      - name: Cache headless render browser
+        uses: actions/cache@v4
+        with:
+          path: engine/browser
+          key: chrome-headless-shell-134.0.6998.35-linux64
+
+      - name: Install Remotion deps
+        run: |
+          cd engine
+          if [ ! -d node_modules/@remotion ]; then
+            npm ci
+          fi
+
+      - name: Download prepared episode bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: episode-bundle
+          path: engine
+
+      - name: Render chunk ${{ matrix.idx }} (${{ matrix.range }})
+        env:
+          FRAMES: ${{ matrix.range }}
+        run: |
+          cd engine
+          node tools/render.mjs full
+          mv "out/${{ needs.prepare.outputs.episode_id }}_FINAL.mp4" "out/chunk_${{ matrix.idx }}.mp4"
+
+      - name: Upload rendered chunk
+        uses: actions/upload-artifact@v4
+        with:
+          name: chunk-${{ matrix.idx }}
+          path: engine/out/chunk_${{ matrix.idx }}.mp4
+
+  finalize:
+    needs: [prepare, render-chunk]
+    if: needs.prepare.outputs.found == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install FFmpeg & Google API deps
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          pip install --quiet google-api-python-client google-auth
+
+      - name: Download episode bundle & all chunks
+        uses: actions/download-artifact@v4
+        with:
+          name: episode-bundle
+          path: engine
+
+      - name: Download rendered chunks
+        uses: actions/download-artifact@v4
+        with:
+          pattern: chunk-*
+          path: chunks
+
+      - name: Stitch chunks + audio into FINAL.mp4
+        run: |
+          AUDIO=""
+          if [ -f engine/out/Voice_and_SFX.mp3 ]; then
+            AUDIO="engine/out/Voice_and_SFX.mp3"
+          elif [ -f engine/public/vo.wav ]; then
+            AUDIO="engine/public/vo.wav"
+          elif [ -f engine/public/vo.mp3 ]; then
+            AUDIO="engine/public/vo.mp3"
+          fi
+          python3 scripts/stitch_chunks.py \
+            --chunks-dir chunks \
+            --audio "$AUDIO" \
+            --output "output/${{ needs.prepare.outputs.episode_id }}_FINAL.mp4"
+
+      - name: Save FINAL.mp4 as GitHub Actions artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: final-${{ needs.prepare.outputs.episode_id }}
+          path: output/${{ needs.prepare.outputs.episode_id }}_FINAL.mp4
+
+      - name: Upload FINAL.mp4 & meta.json to Drive ready/
+        id: upload
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          WHATIF_BRIDGE_URL: ${{ secrets.WHATIF_BRIDGE_URL }}
+          WHATIF_BRIDGE_SECRET: ${{ secrets.WHATIF_BRIDGE_SECRET }}
+        run: |
+          python3 scripts/drive_queue.py upload-ready \
+            --video "output/${{ needs.prepare.outputs.episode_id }}_FINAL.mp4" \
+            --meta "engine/work/meta.json"
+
+      - name: Move episode folder queue/ -> done/
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          WHATIF_BRIDGE_URL: ${{ secrets.WHATIF_BRIDGE_URL }}
+          WHATIF_BRIDGE_SECRET: ${{ secrets.WHATIF_BRIDGE_SECRET }}
+        run: |
+          python3 scripts/drive_queue.py move-done \
+            --folder-id "${{ needs.prepare.outputs.episode_folder_id }}"
+
+      - name: Optional — Upload YouTube PRIVATE draft (never public)
+        if: ${{ vars.ENABLE_YT_PRIVATE_UPLOAD == 'true' }}
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID_WHATIF }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET_WHATIF }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN_WHATIF }}
+        run: |
+          python3 scripts/drive_queue.py upload-youtube-private \
+            --video "output/${{ needs.prepare.outputs.episode_id }}_FINAL.mp4" \
+            --meta "engine/work/meta.json" \
+            --episode-id "${{ needs.prepare.outputs.episode_id }}"
+
+      - name: Optional — Telegram notification
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python3 scripts/drive_queue.py notify-telegram \
+            --message "WhatIf Studio rendered: ${{ needs.prepare.outputs.episode_id }}_FINAL.mp4 -> ${{ steps.upload.outputs.ready_link }}"
