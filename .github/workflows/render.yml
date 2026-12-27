@@ -11,7 +11,7 @@ on:
       chunks:
         description: "Number of parallel render runners"
         required: false
-        default: "4"
+        default: "16"
 
 permissions:
   contents: write
@@ -139,7 +139,7 @@ jobs:
         run: |
           python3 scripts/compute_chunks.py \
             --total-frames "${{ steps.frames_sync.outputs.total_frames }}" \
-            --chunks "${{ github.event.inputs.chunks || '4' }}"
+            --chunks "${{ github.event.inputs.chunks || '16' }}"
 
       - name: Upload prepared episode bundle
         if: steps.find.outputs.found == 'true'
