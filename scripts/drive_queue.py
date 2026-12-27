@@ -418,7 +418,8 @@ def cmd_move_done(args):
             "doneId": DONE_FOLDER_ID,
         })
         if not res.get("success"):
-            raise RuntimeError(f"Bridge move_done failed: {res}")
+            print(f"[Move/Bridge] WARN (non-fatal — history_whatif.json prevents duplicates): {res}")
+            return
         print(f"[Move/Bridge] Folder {args.folder_id} moved queue/ -> done/.")
     else:
         print("[Move/Public] Read-only mode — leaving episode folder in queue/ until write secret is configured.")
