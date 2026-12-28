@@ -205,12 +205,13 @@ def cmd_find_next(_args):
             write_gh_output({"found": "false", "transport": m})
             return
         if res["id"] in seen_ids or res["name"] in seen_eps:
-            print(f"[Queue] Episode {res['name']} already uploaded in history_whatif.json — skipping.")
-            write_gh_output({"found": "false", "transport": m})
+            print(f"[Queue] Episode {res['name']} already uploaded in history_whatif.json — scanning remaining folders in queue/...")
+            folders = [e for e in public_list_folder(QUEUE_FOLDER_ID) if e["mimeType"] == FOLDER_MIME]
+            folders.sort(key=lambda x: x["name"])
+        else:
+            print(f"[Queue] Found episode: {res['name']} (ID: {res['id']})")
+            write_gh_output({"found": "true", "episode_id": res["name"], "episode_folder_id": res["id"], "transport": m})
             return
-        print(f"[Queue] Found episode: {res['name']} (ID: {res['id']})")
-        write_gh_output({"found": "true", "episode_id": res["name"], "episode_folder_id": res["id"], "transport": m})
-        return
     else:
         folders = [e for e in public_list_folder(QUEUE_FOLDER_ID) if e["mimeType"] == FOLDER_MIME]
         folders.sort(key=lambda x: x["name"])
