@@ -16,16 +16,25 @@ const arg = (flag, fallback) => {
 
 const epDir = path.resolve(arg("--episode-dir", "."));
 const engDir = path.resolve(arg("--engine-dir", "engine_ultimate"));
-const voPath = fs.existsSync(path.join(epDir, "vo.mp3"))
-  ? path.join(epDir, "vo.mp3")
-  : path.join(epDir, "vo.wav");
 
-const metaPath = path.join(epDir, "meta.json");
-const meta = fs.existsSync(metaPath)
+const findFirst = (names) => {
+  const dirs = [epDir, path.join(epDir, "public"), path.join(epDir, "work")];
+  for (const d of dirs) {
+    for (const n of names) {
+      const p = path.join(d, n);
+      if (fs.existsSync(p)) return p;
+    }
+  }
+  return "";
+};
+
+const voPath = findFirst(["vo.mp3", "vo.wav"]);
+const metaPath = findFirst(["meta.json"]);
+const meta = metaPath
   ? JSON.parse(fs.readFileSync(metaPath, "utf8"))
   : {};
 
-const durSec = fs.existsSync(voPath)
+const durSec = voPath
   ? parseFloat(
       execSync(
         `ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "${voPath}"`,
@@ -36,8 +45,14 @@ const durSec = fs.existsSync(voPath)
 
 const totalFrames = Math.max(30, Math.round(durSec * 30));
 const pillLabel = String(meta.pill_label || "IQ");
-const pillSteps = Array.isArray(meta.pill_steps) && meta.pill_steps.length > 0
-  ? meta.pill_steps
+const rawSteps = meta.pill_steps;
+const parsedSteps = Array.isArray(rawSteps)
+  ? rawSteps
+  : typeof rawSteps === "string"
+    ? rawSteps.split(",").map((s) => Number(s.trim())).filter((n) => Number.isFinite(n))
+    : [];
+const pillSteps = parsedSteps.length > 0
+  ? parsedSteps
   : [100, 200, 400, 800, 1600, 3200, 6400, 12800, 25600, 51200, 102400];
 
 const stepGap = Math.max(1, Math.floor((totalFrames * 0.85) / pillSteps.length));

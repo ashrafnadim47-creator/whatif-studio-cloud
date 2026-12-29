@@ -16,6 +16,10 @@ on:
         description: "Number of parallel render runners"
         required: false
         default: "20"
+      skip_daily_cap:
+        description: "Set true to run even if another episode was uploaded today (IST)"
+        required: false
+        default: "false"
 
 permissions:
   contents: write
@@ -55,6 +59,7 @@ jobs:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
           WHATIF_BRIDGE_URL: ${{ secrets.WHATIF_BRIDGE_URL }}
           WHATIF_BRIDGE_SECRET: ${{ secrets.WHATIF_BRIDGE_SECRET }}
+          SKIP_DAILY_CAP: ${{ github.event.inputs.skip_daily_cap || 'false' }}
         run: python3 scripts/drive_queue.py find-next
       - name: Download episode files from Drive
         if: steps.find.outputs.found == 'true'
@@ -72,9 +77,7 @@ jobs:
         id: chunks
         if: steps.find.outputs.found == 'true'
         run: |
-          VO_DIR="ep_work"
-          [ -d "ep_work/public" ] && [ -f "ep_work/public/vo.mp3" ] && VO_DIR="ep_work/public"
-          node scripts/build_episode_ultimate.mjs --episode-dir "$VO_DIR" --engine-dir engine_ultimate
+          node scripts/build_episode_ultimate.mjs --episode-dir ep_work --engine-dir engine_ultimate
           node -e '
             const fs = require("fs");
             const txt = fs.readFileSync("engine_ultimate/src/film/film.ts", "utf8");
