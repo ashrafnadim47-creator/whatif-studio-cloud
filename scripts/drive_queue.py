@@ -189,11 +189,29 @@ def dest_for_episode_file(engine: Path, name: str) -> Path:
 
 
 def cmd_find_next(_args):
+    import datetime
     m = mode()
     print(f"[Queue] Transport mode: {m}")
     _, hist = _load_yt_history()
     seen_ids = {h.get("folder_id") for h in hist if h.get("folder_id")}
     seen_eps = {h.get("episode_id") for h in hist if h.get("episode_id")}
+
+    # Enforce 1 episode per day (IST) so multiple Shorts never dump back-to-back.
+    if os.environ.get("SKIP_DAILY_CAP", "").lower() not in ("1", "true", "yes"):
+        ist = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+        today_ist = datetime.datetime.now(ist).date().isoformat()
+        for h in hist:
+            ts = h.get("uploaded_at", "")
+            if not ts:
+                continue
+            try:
+                dt = datetime.datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(ist)
+                if dt.date().isoformat() == today_ist:
+                    print(f"[Queue] Daily cap reached: already uploaded {h.get('episode_id')} today ({today_ist} IST). Skipping.")
+                    write_gh_output({"found": "false", "transport": m})
+                    return
+            except Exception:
+                continue
 
     if m == "sa":
         drive = get_drive()
@@ -524,12 +542,34 @@ def cmd_upload_youtube_unlisted(args):
 
 
 def cmd_publish_youtube_pending(_args):
+    import datetime
     import time
     hp, hist = _load_yt_history()
     pending = [h for h in hist if h.get("yt_video_id") and h.get("published") is False]
     if not pending:
         print("[YouTube] No unlisted WhatIf videos waiting to be made public.")
         return
+
+    # Enforce max 1 video published per day (IST) to avoid Shorts feed cannibalization.
+    ist = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+    today_ist = datetime.datetime.now(ist).date().isoformat()
+    if os.environ.get("SKIP_DAILY_CAP", "").lower() not in ("1", "true", "yes"):
+        for h in hist:
+            pts = h.get("published_at", "")
+            if not pts:
+                continue
+            try:
+                pdt = datetime.datetime.fromisoformat(pts.replace("Z", "+00:00")).astimezone(ist)
+                if pdt.date().isoformat() == today_ist:
+                    print(f"[YouTube] Daily publish cap reached: already published {h.get('episode_id')} today ({today_ist} IST). Holding {len(pending)} pending video(s) for tomorrow.")
+                    return
+            except Exception:
+                continue
+
+    # Only publish the single oldest pending video.
+    pending = pending[:1]
+    print(f"[YouTube] Publishing 1 oldest pending video: {pending[0].get('episode_id')} ({pending[0].get('yt_video_id')})")
+
     yt = _get_youtube_service()
     if not yt:
         raise RuntimeError("Missing YouTube secrets (YT_CLIENT_ID / YT_CLIENT_SECRET / YT_REFRESH_TOKEN).")
@@ -552,6 +592,7 @@ def cmd_publish_youtube_pending(_args):
                     },
                 ).execute()
                 item["published"] = True
+                item["published_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
                 hp.write_text(json.dumps(hist[-200:], indent=2, ensure_ascii=False), encoding="utf-8")
                 print(f"[YouTube] LIVE PUBLIC: https://youtube.com/shorts/{vid_id}")
                 pub_count += 1
@@ -562,6 +603,7 @@ def cmd_publish_youtube_pending(_args):
                 if "404" in err_s or "videoNotFound" in err_s:
                     print(f"[YouTube] Video {vid_id} deleted (404). Marking published=True to skip.")
                     item["published"] = True
+                    item["published_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
                     hp.write_text(json.dumps(hist[-200:], indent=2, ensure_ascii=False), encoding="utf-8")
                     ok = True
                     break

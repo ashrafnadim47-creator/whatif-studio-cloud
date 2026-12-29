@@ -26,7 +26,7 @@ jobs:
       - name: Install Google API deps
         run: pip install --quiet google-api-python-client google-auth
 
-      - name: Publish ALL pending unlisted videos to PUBLIC
+      - name: Publish 1 oldest pending unlisted video to PUBLIC (daily cap)
         env:
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID_WHATIF }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET_WHATIF }}

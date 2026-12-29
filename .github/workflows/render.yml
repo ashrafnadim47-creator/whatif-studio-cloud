@@ -4,8 +4,8 @@ on:
   repository_dispatch:
     types: [new-episode]
   schedule:
-    # Backup check every 3 hours (UTC)
-    - cron: "0 */3 * * *"
+    # Once daily at 5:30 AM IST (00:00 UTC) — max 1 episode/day enforced in drive_queue.py
+    - cron: "0 0 * * *"
   workflow_dispatch:
     inputs:
       chunks:
