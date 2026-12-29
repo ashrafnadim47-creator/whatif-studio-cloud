@@ -1,11 +1,6 @@
-name: WhatIf Studio Cloud Render Pipeline
+name: WhatIf Studio Cloud Render Pipeline (Legacy Shorts — Manual Only)
 
 on:
-  repository_dispatch:
-    types: [new-episode]
-  schedule:
-    # Once daily at 5:30 AM IST (00:00 UTC) — max 1 episode/day enforced in drive_queue.py
-    - cron: "0 0 * * *"
   workflow_dispatch:
     inputs:
       chunks:
