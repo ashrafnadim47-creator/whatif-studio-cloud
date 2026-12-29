@@ -1,0 +1,174 @@
+name: WhatIf Ultimate Studio — Daily Zero-PC Cloud Render
+
+on:
+  repository_dispatch:
+    types: [new-episode-ultimate]
+  workflow_dispatch:
+    inputs:
+      episode_folder_id:
+        description: "Optional Drive episode folder ID (leave blank to auto-pick oldest in queue/)"
+        required: false
+        default: ""
+      shards:
+        description: "Number of parallel render runners"
+        required: false
+        default: "20"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: whatif-ultimate-render
+  cancel-in-progress: false
+
+env:
+  QUEUE_FOLDER_ID: "1do9wQ78Roqf0e7J7rB_Ef2mI8QnwrLrj"
+  READY_FOLDER_ID: "1vZKa2m0UQTgvt8w4ZtezSWCA9A6UO4Yu"
+  DONE_FOLDER_ID:  "19uhxWwbteGVLexzTbSchtVl550zsQYd0"
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      found: ${{ steps.find.outputs.found }}
+      episode_id: ${{ steps.find.outputs.episode_id }}
+      episode_folder_id: ${{ steps.find.outputs.episode_folder_id }}
+      matrix: ${{ steps.chunks.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install Python deps & FFmpeg
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          pip install --quiet google-api-python-client google-auth
+      - name: Find episode in Drive queue/
+        id: find
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          WHATIF_BRIDGE_URL: ${{ secrets.WHATIF_BRIDGE_URL }}
+          WHATIF_BRIDGE_SECRET: ${{ secrets.WHATIF_BRIDGE_SECRET }}
+        run: python3 scripts/drive_queue.py find-next
+      - name: Download episode from Drive
+        if: steps.find.outputs.found == 'true'
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          WHATIF_BRIDGE_URL: ${{ secrets.WHATIF_BRIDGE_URL }}
+          WHATIF_BRIDGE_SECRET: ${{ secrets.WHATIF_BRIDGE_SECRET }}
+        run: |
+          mkdir -p ep_work
+          python3 scripts/drive_queue.py download \
+            --folder-id "${{ steps.find.outputs.episode_folder_id }}" \
+            --episode-id "${{ steps.find.outputs.episode_id }}" \
+            --engine-dir ep_work
+      - name: Build ultimate film.ts + chunk matrix
+        id: chunks
+        if: steps.find.outputs.found == 'true'
+        run: |
+          node scripts/build_episode_ultimate.mjs --episode-dir ep_work --engine-dir engine_ultimate
+          node -e '
+            const fs = require("fs");
+            const txt = fs.readFileSync("engine_ultimate/src/film/film.ts", "utf8");
+            const m = txt.match(/dur:\s*(\d+)/);
+            const total = m ? parseInt(m[1], 10) : 1800;
+            const n = parseInt("${{ github.event.inputs.shards || '\''20'\'' }}", 10) || 20;
+            const chunk = Math.ceil(total / n);
+            const items = [];
+            for (let i = 0; i < n; i++) {
+              const start = i * chunk;
+              const end = Math.min(total - 1, (i + 1) * chunk - 1);
+              if (start <= end) items.push({ shard: String(i).padStart(2, "0"), start, end });
+            }
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, "matrix=" + JSON.stringify(items) + "\n");
+          '
+      - name: Upload generated film.ts & vo audio
+        if: steps.find.outputs.found == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: episode-bundle
+          path: |
+            engine_ultimate/src/film/film.ts
+            ep_work/
+          retention-days: 3
+
+  render:
+    needs: prepare
+    if: needs.prepare.outputs.found == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.prepare.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: "engine_ultimate/package-lock.json"
+      - uses: actions/download-artifact@v4
+        with:
+          name: episode-bundle
+          path: .
+      - name: Install engine_ultimate deps & Remotion browser
+        working-directory: engine_ultimate
+        run: |
+          npm ci
+          npx remotion browser ensure
+      - name: Render shard ${{ matrix.shard }}
+        working-directory: engine_ultimate
+        run: |
+          mkdir -p out/shards
+          npx remotion render src/index.ts Film "out/shards/shard_${{ matrix.shard }}.mp4" \
+            --frames="${{ matrix.start }}-${{ matrix.end }}" \
+            --scale=0.5 \
+            --crf=18 \
+            --gl=swangle \
+            --concurrency=2 \
+            --muted
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shard-${{ matrix.shard }}
+          path: engine_ultimate/out/shards/shard_${{ matrix.shard }}.mp4
+          retention-days: 3
+
+  stitch:
+    needs: [prepare, render]
+    if: needs.prepare.outputs.found == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - uses: actions/download-artifact@v4
+        with:
+          name: episode-bundle
+          path: .
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: shard-*
+          path: shards_all
+          merge-multiple: true
+      - name: Stitch shards + mux voiceover (cloud-only, zero PC on!)
+        run: |
+          ls -1 shards_all/shard_*.mp4 | sort | awk '{print "file \x27"$0"\x27"}' > concat.txt
+          ffmpeg -y -f concat -safe 0 -i concat.txt -c copy video_only.mp4
+          VO=$(ls ep_work/vo.mp3 ep_work/vo.wav 2>/dev/null | head -n1 || true)
+          if [ -n "$VO" ]; then
+            ffmpeg -y -i video_only.mp4 -i "$VO" -af "loudnorm=I=-14:TP=-1.0:LRA=7" \
+              -c:v copy -c:a aac -b:a 192k -movflags +faststart -shortest MASTER.mp4
+          else
+            mv video_only.mp4 MASTER.mp4
+          fi
+      - name: Upload final MASTER.mp4 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MASTER-${{ needs.prepare.outputs.episode_id }}
+          path: MASTER.mp4
+          retention-days: 7

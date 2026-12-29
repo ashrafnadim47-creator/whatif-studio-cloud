@@ -1,0 +1,13 @@
+{
+  "wpm": 150,
+  "seconds": 30,
+  "lines": [
+    { "t": 0.0, "text": "Socho, agar har baar jab koi tumhe bewakoof samajhta, tumhara IQ sach mein doguna ho jaata?" },
+    { "t": 5.2, "text": "Verma Sir tumhari copy rakhte hain. Laal pen se likha hai: twelve by hundred." },
+    { "t": 10.0, "text": "Poori class has rahi hai. Tumse jod-ghatav bhi nahi hoga." },
+    { "t": 13.8, "text": "Jooton ke neeche dhool udti hai. IQ sau se seedha do sau." },
+    { "t": 18.0, "text": "Kunal ki aankhein phat jaati hain. Ghadi tik-tik karti hai." },
+    { "t": 22.0, "text": "Topper Rohan hansta hai: Einstein samajh rahe ho kya?" },
+    { "t": 26.0, "text": "Dhool phir udti hai. Do sau se seedha chaar sau. Aur chhat par billi so rahi hai." }
+  ]
+}
