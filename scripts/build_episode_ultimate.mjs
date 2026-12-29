@@ -31,7 +31,7 @@ const findFirst = (names) => {
 const voPath = findFirst(["vo.mp3", "vo.wav"]);
 const metaPath = findFirst(["meta.json"]);
 const meta = metaPath
-  ? JSON.parse(fs.readFileSync(metaPath, "utf8"))
+  ? JSON.parse(fs.readFileSync(metaPath, "utf8").replace(/^\uFEFF/, ""))
   : {};
 
 const durSec = voPath
