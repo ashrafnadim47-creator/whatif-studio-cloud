@@ -76,6 +76,8 @@ jobs:
       - name: Build ultimate film.ts + chunk matrix
         id: chunks
         if: steps.find.outputs.found == 'true'
+        env:
+          SHARDS_INPUT: ${{ github.event.inputs.shards }}
         run: |
           node scripts/build_episode_ultimate.mjs --episode-dir ep_work --engine-dir engine_ultimate
           node -e '
@@ -83,7 +85,7 @@ jobs:
             const txt = fs.readFileSync("engine_ultimate/src/film/film.ts", "utf8");
             const m = txt.match(/dur:\s*(\d+)/);
             const total = m ? parseInt(m[1], 10) : 1800;
-            const n = parseInt("${{ github.event.inputs.shards || '\''20'\'' }}", 10) || 20;
+            const n = parseInt(process.env.SHARDS_INPUT || "20", 10) || 20;
             const chunk = Math.ceil(total / n);
             const items = [];
             for (let i = 0; i < n; i++) {
