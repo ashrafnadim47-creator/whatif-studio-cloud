@@ -44,7 +44,7 @@ const durSec = voPath
   : Number(meta.duration_sec || 60);
 
 const totalFrames = Math.max(30, Math.round(durSec * 30));
-const pillLabel = String(meta.pill_label || "IQ");
+const pillLabel = String(meta.pill_label || meta.counter_label || "₹").split("/")[0].trim() || "₹";
 const rawSteps = meta.pill_steps;
 const parsedSteps = Array.isArray(rawSteps)
   ? rawSteps
