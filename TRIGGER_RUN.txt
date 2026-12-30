@@ -1,1 +1,1 @@
-trigger=2026-12-30_ep05_every_step_ten_rupees
+ep05_24fps_3wave_checkpoint 2026-12-30T18:49:55+05:30
