@@ -1,6 +1,9 @@
 name: WhatIf Ultimate Studio — Daily Zero-PC Cloud Factory
 
 on:
+  push:
+    branches: ["main"]
+    paths: ["TRIGGER_RUN.txt"]
   repository_dispatch:
     types: [new-episode, new-episode-ultimate]
   schedule:
