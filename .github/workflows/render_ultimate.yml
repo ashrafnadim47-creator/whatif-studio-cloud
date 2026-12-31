@@ -1,4 +1,4 @@
-name: WhatIf Ultimate Studio — Daily Zero-PC Cloud Factory
+name: WhatIf Ultimate Studio — Daily Zero-PC Cloud Factory (40-Runner Dual-Repo)
 
 on:
   push:
@@ -28,7 +28,7 @@ on:
         required: false
         default: "60"
       wave_size:
-        description: "Parallel runners per wave"
+        description: "Parallel runners per wave on main repo"
         required: false
         default: "20"
       retry_pass:
@@ -52,6 +52,7 @@ env:
   QUEUE_FOLDER_ID: "1do9wQ78Roqf0e7J7rB_Ef2mI8QnwrLrj"
   READY_FOLDER_ID: "1vZKa2m0UQTgvt8w4ZtezSWCA9A6UO4Yu"
   DONE_FOLDER_ID:  "19uhxWwbteGVLexzTbSchtVl550zsQYd0"
+  WORKER_REPO:     "ashrafnadim47-creator/whatif-render-worker"
 
 jobs:
   prepare:
@@ -77,10 +78,11 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg jq
           pip install --quiet google-api-python-client google-auth
-      - name: Prepare episode, checkpoint release & wave matrix
+      - name: Prepare episode, duplicate guard, checkpoint release & 40-runner plan
         id: prep
         env:
           GH_TOKEN: ${{ github.token }}
+          WORKER_REPO: ${{ env.WORKER_REPO }}
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
           WHATIF_BRIDGE_URL: ${{ secrets.WHATIF_BRIDGE_URL }}
           WHATIF_BRIDGE_SECRET: ${{ secrets.WHATIF_BRIDGE_SECRET }}
@@ -115,18 +117,35 @@ jobs:
             exit 0
           fi
 
-          REL_TAG="ckpt-${EP_ID}"
-          echo "Episode: $EP_ID | Folder: $EP_FOLDER_ID | Release: $REL_TAG | Wave: $WAVE"
+          # 2) DUPLICATE-RUN GUARD: skip immediately if already uploaded in history_whatif.json
+          if [ -f history_whatif.json ]; then
+            ALREADY_UPLOADED=$(EP_ID="$EP_ID" node -e '
+              const fs = require("fs");
+              const h = JSON.parse(fs.readFileSync("history_whatif.json", "utf8") || "[]");
+              const hit = h.find((x) => x.episode_id === process.env.EP_ID && x.yt_video_id);
+              console.log(hit ? hit.yt_video_id : "");
+            ')
+            if [ -n "$ALREADY_UPLOADED" ]; then
+              echo "DUPLICATE GUARD: ${EP_ID} already uploaded (yt=${ALREADY_UPLOADED}). Skipping cleanly!"
+              echo "found=false" >> "$GITHUB_OUTPUT"
+              echo "has_work=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
 
-          # 2) Ensure checkpoint release exists
+          REL_TAG="ckpt-${EP_ID}"
+          WORKER_TAG="w-${REL_TAG}"
+          echo "Episode: $EP_ID | Folder: $EP_FOLDER_ID | Release: $REL_TAG | Worker: $WORKER_REPO/$WORKER_TAG | Wave: $WAVE"
+
+          # 3) Ensure main checkpoint release exists
           if ! gh release view "$REL_TAG" >/dev/null 2>&1; then
             gh release create "$REL_TAG" \
               --title "Checkpoint: ${EP_ID}" \
-              --notes "Auto-managed chunk checkpoint for ${EP_ID}. Deleted automatically after YouTube + Drive upload." \
+              --notes "Auto-managed 40-runner checkpoint for ${EP_ID}. Deleted automatically after YouTube + Drive upload." \
               --prerelease || true
           fi
 
-          # 3) Download or build episode bundle (ep_bundle.tar.gz)
+          # 4) Download or build episode bundle (ep_bundle.tar.gz)
           if gh release download "$REL_TAG" -p "ep_bundle.tar.gz" -D /tmp --clobber >/dev/null 2>&1; then
             echo "Reusing saved ep_bundle.tar.gz from release $REL_TAG"
             tar -xzf /tmp/ep_bundle.tar.gz -C .
@@ -142,11 +161,39 @@ jobs:
             gh release upload "$REL_TAG" /tmp/ep_bundle.tar.gz --clobber
           fi
 
-          # 4) Read already-completed shard assets from the release
+          # 5) Collect already-completed shards from BOTH main release AND worker public release
           gh release view "$REL_TAG" --json assets --jq '.assets[].name' > /tmp/existing_assets.txt || true
-          echo "Existing assets count: $(wc -l < /tmp/existing_assets.txt)"
+          curl -fsSL -H "User-Agent: whatif-main" \
+            "https://api.github.com/repos/${WORKER_REPO}/releases/tags/${WORKER_TAG}" \
+            | jq -r '.assets[]?.name' >> /tmp/existing_assets.txt 2>/dev/null || true
+          sort -u /tmp/existing_assets.txt -o /tmp/existing_assets.txt
+          echo "Existing saved assets (main+worker): $(grep -cE '^shard_[0-9]+\.mp4$' /tmp/existing_assets.txt || true)"
 
-          # 5) Compute wave matrix (skip already-completed chunks!)
+          # 6) Publish worker_plan.json (assign chunks 20..39 to whatif-render-worker for 40 parallel runners!)
+          TOTAL_CHUNKS="$TOTAL_CHUNKS" WAVE_SIZE="$WAVE_SIZE" node -e '
+            const fs = require("fs");
+            const txt = fs.readFileSync("engine_ultimate/src/film/film.ts", "utf8");
+            const m = txt.match(/dur:\s*(\d+)/);
+            const total = m ? parseInt(m[1], 10) : 1800;
+            const totalChunks = parseInt(process.env.TOTAL_CHUNKS || "60", 10) || 60;
+            const waveSize = parseInt(process.env.WAVE_SIZE || "20", 10) || 20;
+            const chunkLen = Math.ceil(total / totalChunks);
+            const workerChunks = [];
+            for (let i = waveSize; i < Math.min(totalChunks, waveSize * 2); i++) {
+              const start = i * chunkLen;
+              const end = Math.min(total - 1, (i + 1) * chunkLen - 1);
+              if (start <= end) {
+                workerChunks.push({ shard: String(i).padStart(2, "0"), start, end });
+              }
+            }
+            fs.writeFileSync("/tmp/worker_plan.json", JSON.stringify({ concurrency: 2, chunks: workerChunks }, null, 2));
+            console.log(`worker_plan.json ready with ${workerChunks.length} chunks (shards ${workerChunks[0]?.shard}..${workerChunks[workerChunks.length-1]?.shard})`);
+          '
+          if ! grep -qx 'worker_plan.json' /tmp/existing_assets.txt; then
+            gh release upload "$REL_TAG" /tmp/worker_plan.json --clobber || true
+          fi
+
+          # 7) Compute wave matrix for MAIN repo (skip already-completed AND skip chunks assigned to worker on wave 0)
           TOTAL_CHUNKS="$TOTAL_CHUNKS" WAVE="$WAVE" WAVE_SIZE="$WAVE_SIZE" node -e '
             const fs = require("fs");
             const txt = fs.readFileSync("engine_ultimate/src/film/film.ts", "utf8");
@@ -172,18 +219,18 @@ jobs:
               }
             }
             let selected = [];
-            const normalStart = wave * waveSize;
-            const normalEnd = normalStart + waveSize;
-            if (normalStart < totalChunks) {
-              selected = allMissing.filter((x) => {
-                const idx = parseInt(x.shard, 10);
-                return idx >= normalStart && idx < normalEnd;
-              });
+            if (wave === 0) {
+              // Main renders 00..19 while worker renders 20..39 in parallel (40 runners total!)
+              selected = allMissing.filter((x) => parseInt(x.shard, 10) < waveSize);
+            } else if (wave === 1) {
+              // Main renders 40..59 (plus any stragglers if worker still finishing)
+              selected = allMissing.filter((x) => parseInt(x.shard, 10) >= waveSize * 2).slice(0, waveSize);
+              if (selected.length === 0) selected = allMissing.slice(0, waveSize);
             } else {
-              // Retry pass: pick up to waveSize missing chunks
+              // Retry pass: pick up to waveSize missing chunks across whole episode
               selected = allMissing.slice(0, waveSize);
             }
-            console.log(`Total frames=${total}, totalChunks=${totalChunks}, chunkLen=${chunkLen}, missing=${allMissing.length}, wave=${wave}, selected=${selected.length}`);
+            console.log(`Total frames=${total}, totalChunks=${totalChunks}, missing=${allMissing.length}, wave=${wave}, main_selected=${selected.length}`);
             const out = process.env.GITHUB_OUTPUT;
             fs.appendFileSync(out, `has_work=${selected.length > 0 ? "true" : "false"}\n`);
             fs.appendFileSync(out, `matrix=${JSON.stringify(selected)}\n`);
@@ -260,10 +307,11 @@ jobs:
       all_done: ${{ steps.check.outputs.all_done }}
     steps:
       - uses: actions/checkout@v4
-      - name: Check checkpoint progress & chain next wave if needed
+      - name: Check combined main + worker progress & chain next wave if needed
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
+          WORKER_REPO: ${{ env.WORKER_REPO }}
           REL_TAG: ${{ needs.prepare.outputs.release_tag }}
           EP_ID: ${{ needs.prepare.outputs.episode_id }}
           EP_FOLDER_ID: ${{ needs.prepare.outputs.episode_folder_id }}
@@ -273,22 +321,26 @@ jobs:
           RETRY_PASS: ${{ github.event.inputs.retry_pass || '0' }}
         run: |
           set -euo pipefail
+          WORKER_TAG="w-${REL_TAG}"
           gh release view "$REL_TAG" --json assets --jq '.assets[].name' > /tmp/assets.txt || true
+          curl -fsSL -H "User-Agent: whatif-main" \
+            "https://api.github.com/repos/${WORKER_REPO}/releases/tags/${WORKER_TAG}" \
+            | jq -r '.assets[]?.name' >> /tmp/assets.txt 2>/dev/null || true
+          sort -u /tmp/assets.txt -o /tmp/assets.txt
           DONE=$(grep -cE '^shard_[0-9]+\.mp4$' /tmp/assets.txt || true)
-          echo "Checkpoint status: ${DONE}/${TOTAL_CHUNKS} chunks saved in ${REL_TAG}"
+          echo "Combined checkpoint status (main + worker): ${DONE}/${TOTAL_CHUNKS} chunks saved"
 
           if [ "$DONE" -ge "$TOTAL_CHUNKS" ]; then
             echo "all_done=true" >> "$GITHUB_OUTPUT"
-            echo "ALL CHUNKS READY -> proceeding to finalize!"
+            echo "ALL 60/60 CHUNKS READY -> proceeding to finalize!"
             exit 0
           fi
 
           echo "all_done=false" >> "$GITHUB_OUTPUT"
           NEXT_WAVE=$((WAVE + 1))
-          MAX_NORMAL_WAVES=$(( (TOTAL_CHUNKS + WAVE_SIZE - 1) / WAVE_SIZE ))
 
-          if [ "$NEXT_WAVE" -lt "$MAX_NORMAL_WAVES" ]; then
-            echo "Dispatching next wave: wave=${NEXT_WAVE}"
+          if [ "$NEXT_WAVE" -lt 2 ]; then
+            echo "Dispatching Wave ${NEXT_WAVE} (main renders 40..59 while worker completes 20..39)..."
             gh workflow run render_ultimate.yml \
               -f episode_folder_id="$EP_FOLDER_ID" \
               -f episode_id="$EP_ID" \
@@ -297,9 +349,9 @@ jobs:
               -f wave_size="$WAVE_SIZE" \
               -f retry_pass="$RETRY_PASS" \
               -f skip_daily_cap="true"
-          elif [ "$RETRY_PASS" -lt 2 ]; then
+          elif [ "$RETRY_PASS" -lt 3 ]; then
             NEXT_RETRY=$((RETRY_PASS + 1))
-            echo "Normal waves complete but $((TOTAL_CHUNKS - DONE)) chunk(s) missing. Dispatching retry pass ${NEXT_RETRY}..."
+            echo "$((TOTAL_CHUNKS - DONE)) chunk(s) missing. Dispatching retry pass ${NEXT_RETRY}..."
             gh workflow run render_ultimate.yml \
               -f episode_folder_id="$EP_FOLDER_ID" \
               -f episode_id="$EP_ID" \
@@ -309,7 +361,7 @@ jobs:
               -f retry_pass="$NEXT_RETRY" \
               -f skip_daily_cap="true"
           else
-            echo "Stopped after retry_pass=${RETRY_PASS} with ${DONE}/${TOTAL_CHUNKS} chunks saved in ${REL_TAG}."
+            echo "Stopped after retry_pass=${RETRY_PASS} with ${DONE}/${TOTAL_CHUNKS} chunks saved."
             exit 1
           fi
 
@@ -325,18 +377,33 @@ jobs:
           python-version: "3.11"
       - name: Install FFmpeg & Google API deps
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg jq
           pip install --quiet google-api-python-client google-auth
-      - name: Download episode bundle + all chunks from checkpoint release
+      - name: Download episode bundle + all chunks from BOTH main and worker releases
         env:
           GH_TOKEN: ${{ github.token }}
+          WORKER_REPO: ${{ env.WORKER_REPO }}
           REL_TAG: ${{ needs.prepare.outputs.release_tag }}
         run: |
+          set -euo pipefail
+          WORKER_TAG="w-${REL_TAG}"
           mkdir -p shards_all
           gh release download "$REL_TAG" -p "ep_bundle.tar.gz" -D /tmp --clobber
           tar -xzf /tmp/ep_bundle.tar.gz -C .
-          gh release download "$REL_TAG" -p "shard_*.mp4" -D shards_all --clobber
-          echo "Downloaded $(ls -1 shards_all/shard_*.mp4 | wc -l) shards"
+          gh release download "$REL_TAG" -p "shard_*.mp4" -D shards_all --clobber || true
+
+          # Download any additional chunks saved by whatif-render-worker
+          curl -fsSL -H "User-Agent: whatif-main" \
+            "https://api.github.com/repos/${WORKER_REPO}/releases/tags/${WORKER_TAG}" \
+            > /tmp/worker_rel.json || echo "{}" > /tmp/worker_rel.json
+          jq -r '.assets[]? | select(.name | test("^shard_[0-9]+\\.mp4$")) | "\(.name)\t\(.browser_download_url)"' /tmp/worker_rel.json | while IFS=$'\t' read -r NAME URL; do
+            if [ ! -s "shards_all/${NAME}" ]; then
+              echo "Downloading ${NAME} from worker repo..."
+              curl -fL "$URL" -o "shards_all/${NAME}"
+            fi
+          done
+
+          echo "Total downloaded shards: $(ls -1 shards_all/shard_*.mp4 | wc -l)"
       - name: Stitch shards + mux voiceover (FULL quality for YouTube!)
         run: |
           mkdir -p output
@@ -387,7 +454,7 @@ jobs:
         run: |
           python3 scripts/drive_queue.py move-done \
             --folder-id "${{ needs.prepare.outputs.episode_folder_id }}"
-      - name: Cleanup checkpoint release after successful delivery
+      - name: Cleanup main checkpoint release after successful delivery
         env:
           GH_TOKEN: ${{ github.token }}
           REL_TAG: ${{ needs.prepare.outputs.release_tag }}
@@ -396,6 +463,7 @@ jobs:
       - name: Persist history_whatif.json to repo
         if: always()
         run: |
+          git pull --rebase origin main || true
           if git status --porcelain history_whatif.json | grep -q history_whatif.json; then
             git config user.name "whatif-bot"
             git config user.email "bot@whatif.local"
