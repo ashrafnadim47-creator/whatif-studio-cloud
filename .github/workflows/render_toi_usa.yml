@@ -9,7 +9,7 @@ on:
       project:
         description: "Project folder inside engine_toi_usa/projects/"
         required: false
-        default: "ep_iq_doubles"
+        default: "ep05_ten_rupees"
       shards:
         description: "Number of parallel render runners"
         required: false
@@ -42,7 +42,7 @@ jobs:
           SHARDS_IN: ${{ github.event.inputs.shards }}
         run: |
           npm ci --no-audit --no-fund
-          PROJ="${PROJ_IN:-ep_iq_doubles}"
+          PROJ="${PROJ_IN:-ep05_ten_rupees}"
           SHARDS="${SHARDS_IN:-20}"
           PROJ="$PROJ" SHARDS="$SHARDS" node -e '
             const fs = require("fs");
@@ -118,23 +118,41 @@ jobs:
           pattern: toi-shard-*
           path: shards_all
           merge-multiple: true
-      - name: Stitch all 20 shards + mux -14 LUFS master_audio.m4a
+      - name: Stitch all 20 shards + mux -14 LUFS audio
+        env:
+          PROJ: ${{ needs.prepare.outputs.project }}
         run: |
           mkdir -p output
           ls -1 shards_all/shard_*.mp4 | sort | awk '{print "file \x27"$0"\x27"}' > concat.txt
           ffmpeg -y -f concat -safe 0 -i concat.txt -c copy video_only.mp4
-          ffmpeg -y -i video_only.mp4 -i engine_toi_usa/audio/master_audio.m4a \
+          if [ "$PROJ" = "ep05_ten_rupees" ]; then
+            AUDIO="engine_toi_usa/audio/ep05_master_audio.m4a"
+            OUT="output/EP05_TEN_RUPEES_19m42s_1080p_TOI.mp4"
+          else
+            AUDIO="engine_toi_usa/audio/master_audio.m4a"
+            OUT="output/IQ_DOUBLES_1080p_TOI_USA.mp4"
+          fi
+          ffmpeg -y -i video_only.mp4 -i "$AUDIO" \
             -c:v copy -c:a copy -movflags +faststart -shortest \
-            output/IQ_DOUBLES_1080p_TOI_USA.mp4
-          ls -lh output/IQ_DOUBLES_1080p_TOI_USA.mp4
+            "$OUT"
+          ls -lh "$OUT"
       - name: Publish playable 1080p MP4 to GitHub Release (1-click download!)
         env:
           GH_TOKEN: ${{ github.token }}
+          PROJ: ${{ needs.prepare.outputs.project }}
         run: |
-          TAG="toi-usa-ep-iq-doubles-1080p"
+          if [ "$PROJ" = "ep05_ten_rupees" ]; then
+            TAG="toi-usa-ep05-ten-rupees-1080p"
+            TITLE="EP05 Har Ek Kadam Par ₹10 — Full 19:42 1080p 30fps (TOI + FARAZ Grounded)"
+            FILE="output/EP05_TEN_RUPEES_19m42s_1080p_TOI.mp4"
+          else
+            TAG="toi-usa-ep-iq-doubles-1080p"
+            TITLE="IQ Doubles — Full 16:22 1080p 30fps (TOI Style USA)"
+            FILE="output/IQ_DOUBLES_1080p_TOI_USA.mp4"
+          fi
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" \
-              --title "IQ Doubles — Full 16:22 1080p 30fps (TOI Style USA)" \
-              --notes "TRUE 1920x1080 30fps H.264 + -14.0 LUFS master audio (zero synth music, 37 real SFX)."
+              --title "$TITLE" \
+              --notes "TRUE 1920x1080 30fps H.264 + -14.0 LUFS Hindi Charon VO, zero synth music, grounded contact shadows & tables."
           fi
-          gh release upload "$TAG" output/IQ_DOUBLES_1080p_TOI_USA.mp4 --clobber
+          gh release upload "$TAG" "$FILE" --clobber
