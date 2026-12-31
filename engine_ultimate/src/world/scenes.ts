@@ -266,36 +266,129 @@ export const buildExtraWorlds = (tex: Tex): WorldSet => {
     B.finish(reset);
   }
 
-  // 8) MORNING LIVING ROOM (Cozy sunlit home, curtains, pillows, 2 chai cups, art, plant, sleeping dog)
+  // 8) MORNING LIVING ROOM (TRUE @TOI-Histoire CRAFT: trim, mullions, pleated curtains, outdoor sky+tree,
+  // multi-cushion velvet sofa, bookshelf with 18 books, leafy plant, ceramic chai cups, warm art, cozy dog!)
   const living = mk();
   {
     const B = new Builder(tex);
-    B.box("planks", 15, 0.1, 13, 0, -0.1, 0, { col: "#C89566" });
-    B.box("plaster", 15, 5.2, 0.3, 0, 0, -4.8, { col: "#FFF3E0" });
-    B.box("plaster", 0.3, 5.2, 13, -7.2, 0, 0, { col: "#FFE8CC" });
-    B.box("plaster", 0.3, 5.2, 13, 7.2, 0, 0, { col: "#FFE8CC" });
-    B.rbox("plaster", 6.2, 0.03, 4.0, 0.02, 0.2, 0, 0.35, { col: "#D96B4C" });
-    B.rbox("plaster", 5.6, 0.035, 3.4, 0.02, 0.2, 0.002, 0.35, { col: "#E88D6D" });
-    B.rbox("plaster", 4.3, 0.68, 1.38, 0.2, 0, 0, -2.55, { col: "#2D4A73" });
-    B.rbox("plaster", 4.3, 1.15, 0.42, 0.18, 0, 0.48, -3.08, { col: "#2D4A73" });
-    B.rbox("plaster", 0.38, 0.92, 1.38, 0.14, -2.18, 0, -2.55, { col: "#233A5C" });
-    B.rbox("plaster", 0.38, 0.92, 1.38, 0.14, 2.18, 0, -2.55, { col: "#233A5C" });
-    B.rbox("plaster", 0.62, 0.56, 0.22, 0.1, -1.55, 0.58, -2.78, { col: "#F4B942", rz: 0.15 });
-    B.rbox("plaster", 0.62, 0.56, 0.22, 0.1, 1.55, 0.58, -2.78, { col: "#F4B942", rz: -0.15 });
-    B.rbox("planks", 2.35, 0.1, 1.12, 0.04, 0, 0.44, -0.65, { col: "#7F4F24" });
-    for (const lx of [-0.95, 0.95]) for (const lz of [-1.05, -0.25]) B.cyl("planks", 0.055, 0.045, 0.45, lx, 0, lz, { col: "#5C3818" });
-    B.cyl("plaster", 0.12, 0.095, 0.22, -0.45, 0.54, -0.65, { col: "#FFFFFF" });
-    B.tor("plaster", 0.055, 0.018, -0.32, 0.64, -0.65, { col: "#FFFFFF" });
-    B.cyl("plaster", 0.12, 0.095, 0.22, 0.45, 0.54, -0.65, { col: "#FFFFFF" });
-    B.tor("plaster", 0.055, 0.018, 0.58, 0.64, -0.65, { col: "#FFFFFF" });
-    B.box("planks", 3.4, 2.5, 0.22, -4.25, 1.55, -4.65, { col: "#7F4F24" });
-    B.box("glow", 3.0, 2.1, 0.1, -4.25, 1.75, -4.58, { col: "#BCE7FD" });
-    B.rbox("plaster", 0.65, 2.9, 0.18, 0.08, -5.85, 1.35, -4.42, { col: "#FFF8EE" });
-    B.rbox("plaster", 0.65, 2.9, 0.18, 0.08, -2.65, 1.35, -4.42, { col: "#FFF8EE" });
-    addArtFrame(B, 3.35, 2.25, -4.62, 1.56, 1.12, "#F4A261");
-    addPlant(B, 3.15, -2.85, 1.0);
+    // Warm oak floorboards + cream plaster walls + crisp baseboards & crown molding
+    B.box("planks", 16, 0.12, 13, 0, -0.12, 0, { col: "#C9935B" });
+    B.box("plaster", 16, 5.4, 0.3, 0, 0, -4.8, { col: "#FFF0D6" });
+    B.box("plaster", 0.3, 5.4, 13, -7.2, 0, 0, { col: "#F7E1C4" });
+    B.box("plaster", 0.3, 5.4, 13, 7.2, 0, 0, { col: "#F7E1C4" });
+    B.box("plaster", 16, 0.25, 13, 0, 5.15, 0, { col: "#FFF8EC" });
+    // Baseboards (floor trim) & crown molding (ceiling trim)
+    B.box("planks", 15.2, 0.2, 0.08, 0, 0, -4.62, { col: "#7F4F24" });
+    B.box("planks", 0.08, 0.2, 12.6, -7.02, 0, 0, { col: "#7F4F24" });
+    B.box("planks", 0.08, 0.2, 12.6, 7.02, 0, 0, { col: "#7F4F24" });
+    B.box("plaster", 15.2, 0.18, 0.16, 0, 4.98, -4.58, { col: "#FFF9F0" });
+
+    // Layered woven terracotta rug with cream border
+    B.rbox("plaster", 6.8, 0.025, 4.3, 0.02, 0.15, 0, 0.45, { col: "#D46444" });
+    B.rbox("plaster", 6.2, 0.03, 3.7, 0.02, 0.15, 0.002, 0.45, { col: "#F2E2CE" });
+    B.rbox("plaster", 5.8, 0.034, 3.3, 0.02, 0.15, 0.004, 0.45, { col: "#E28362" });
+
+    // Multi-cushion plush navy velvet sofa (wooden legs, 3 seat cushions, 3 back cushions, rolled arms, pillows, throw!)
+    const sZ = -2.55;
+    for (const lx of [-2.05, -0.7, 0.7, 2.05]) {
+      for (const lz of [sZ - 0.52, sZ + 0.52]) B.cyl("planks", 0.055, 0.04, 0.22, lx, 0, lz, { col: "#5A381E" });
+    }
+    B.rbox("plaster", 4.65, 0.28, 1.44, 0.08, 0, 0.2, sZ, { col: "#1F3659" });
+    for (const cx of [-1.42, 0, 1.42]) {
+      B.rbox("plaster", 1.38, 0.26, 1.24, 0.12, cx, 0.46, sZ + 0.06, { col: "#2C4B78" });
+      B.rbox("plaster", 1.38, 0.78, 0.34, 0.14, cx, 0.62, sZ - 0.52, { col: "#28446E", rx: -0.1 });
+    }
+    // Rolled armrests (flush on top of arm boxes — zero floating!)
+    for (const ax of [-2.32, 2.32]) {
+      B.rbox("plaster", 0.4, 0.68, 1.42, 0.16, ax, 0.22, sZ, { col: "#233C61" });
+      B.add("plaster", new THREE.CylinderGeometry(0.2, 0.2, 1.4, 16), ax, 0.88, sZ, { rx: Math.PI / 2, col: "#2D4D7B" });
+    }
+    // 2 mustard throw pillows + 1 soft cream pillow
+    B.rbox("plaster", 0.62, 0.58, 0.22, 0.1, -1.78, 0.68, sZ - 0.22, { col: "#F4B942", rz: 0.18, ry: 0.22 });
+    B.rbox("plaster", 0.62, 0.58, 0.22, 0.1, 1.78, 0.68, sZ - 0.22, { col: "#F4B942", rz: -0.18, ry: -0.22 });
+    B.rbox("plaster", 0.52, 0.48, 0.18, 0.09, -1.35, 0.66, sZ - 0.14, { col: "#FFF1DC", rz: 0.08, ry: 0.1 });
+
+    // Detailed walnut coffee table (beveled top, lower shelf, tapered legs, 2 ceramic chai cups with dark chai + saucer + magazine!)
+    B.rbox("planks", 2.5, 0.09, 1.18, 0.04, 0, 0.46, -0.58, { col: "#855228" });
+    B.rbox("planks", 2.05, 0.04, 0.85, 0.02, 0, 0.18, -0.58, { col: "#6D411E" });
+    for (const lx of [-1.02, 1.02]) for (const lz of [-1.0, -0.16]) B.cyl("planks", 0.055, 0.038, 0.47, lx, 0, lz, { col: "#543115" });
+    // Chai cups + saucers + tea surface
+    for (const cx of [-0.52, 0.52]) {
+      B.cyl("plaster", 0.17, 0.12, 0.028, cx, 0.55, -0.58, { col: "#F7EFE4" });
+      B.cyl("plaster", 0.11, 0.088, 0.19, cx, 0.575, -0.58, { col: "#FFFFFF" });
+      B.cyl("planks", 0.098, 0.098, 0.015, cx, 0.75, -0.58, { col: "#A36434" });
+      B.tor("plaster", 0.048, 0.016, cx + 0.11, 0.67, -0.58, { col: "#FFFFFF" });
+    }
+    // Small stacked magazine
+    B.rbox("plaster", 0.46, 0.025, 0.34, 0.008, 0, 0.55, -0.45, { col: "#E84A27", ry: 0.18 });
+    B.rbox("plaster", 0.44, 0.022, 0.32, 0.008, 0.02, 0.575, -0.45, { col: "#FFF3DC", ry: 0.08 });
+
+    // Real sunlit recessed window with mullions, deep sill, sky & soft sun glow, and pleated multi-fold curtains!
+    const wX = -4.25;
+    B.box("glow", 3.1, 2.25, 0.06, wX, 1.65, -4.64, { col: "#AEE2FF" });
+    B.ball("glow", 0.48, wX + 0.88, 3.18, -4.62, { s: [1, 1, 0.12], col: "#FFF4C2" });
+    B.ball("plaster", 0.62, wX - 0.78, 2.02, -4.61, { s: [1.1, 0.8, 0.12], col: "#66A366" });
+    B.ball("plaster", 0.46, wX - 0.22, 1.9, -4.61, { s: [1.0, 0.7, 0.12], col: "#7DBB75" });
+    // Frame + deep sill + 4 mullions
+    B.box("planks", 3.45, 0.14, 0.24, wX, 3.85, -4.52, { col: "#7F4F24" });
+    B.box("planks", 3.65, 0.16, 0.36, wX, 1.52, -4.46, { col: "#8C582B" });
+    B.box("planks", 0.16, 2.45, 0.22, wX - 1.65, 1.55, -4.52, { col: "#7F4F24" });
+    B.box("planks", 0.16, 2.45, 0.22, wX + 1.65, 1.55, -4.52, { col: "#7F4F24" });
+    B.box("plaster", 0.07, 2.28, 0.1, wX, 1.64, -4.56, { col: "#FFF9F0" });
+    B.box("plaster", 3.14, 0.07, 0.1, wX, 2.75, -4.56, { col: "#FFF9F0" });
+    // Curtain rod + pleated multi-fold sheer curtains
+    B.cyl("metal", 0.035, 0.035, 4.45, wX, 4.18, -4.34, { rz: Math.PI / 2, col: "#6E4730" });
+    for (const side of [-1, 1]) {
+      for (let f = 0; f < 4; f++) {
+        B.rbox("plaster", 0.22, 3.15, 0.18 + (f % 2) * 0.08, 0.08, wX + side * (1.42 + f * 0.17), 1.02, -4.28, { col: f % 2 ? "#FFF7EB" : "#F3E8D8" });
+      }
+    }
+
+    // Two crisp framed abstract art prints with cream mat borders on wall behind sofa
+    const addFramedPrint = (x: number, y: number, col1: string, col2: string) => {
+      B.rbox("planks", 1.28, 1.56, 0.08, 0.02, x, y, -4.62, { col: "#8C582B" });
+      B.box("plaster", 1.12, 1.4, 0.04, x, y + 0.08, -4.59, { col: "#FFFBF2" });
+      B.box("plaster", 0.88, 1.12, 0.03, x, y + 0.22, -4.57, { col: col1 });
+      B.ball("plaster", 0.24, x - 0.12, y + 0.92, -4.54, { col: col2 });
+      B.rbox("plaster", 0.42, 0.36, 0.04, 0.04, x + 0.16, y + 0.32, -4.54, { col: "#FFF1DC" });
+    };
+    addFramedPrint(-0.92, 2.25, "#E07A5F", "#F4B942");
+    addFramedPrint(0.92, 2.25, "#3D5A80", "#E88D6D");
+
+    // Wooden bookshelf on the right with 16 colorful books + tiny ceramic vase!
+    const bX = 4.65;
+    B.rbox("planks", 2.05, 3.05, 0.62, 0.05, bX, 0, -4.22, { col: "#7F4F24" });
+    for (let s = 0; s < 4; s++) {
+      const sy = 0.22 + s * 0.72;
+      B.box("plaster", 1.84, 0.6, 0.48, bX, sy, -4.16, { col: "#3D2614" });
+      const bCols = ["#E76F51", "#2A9D8F", "#F4A261", "#457B9D", "#E9C46A", "#9B5DE5"];
+      for (let bi = 0; bi < 4; bi++) {
+        if (s === 2 && bi === 3) continue;
+        const bh = 0.38 + ((s * 3 + bi * 7) % 4) * 0.045;
+        B.rbox("plaster", 0.16, bh, 0.34, 0.015, bX - 0.68 + bi * 0.23, sy + 0.01, -4.08, { col: bCols[(s + bi) % bCols.length], rz: bi === 2 ? -0.08 : 0 });
+      }
+      if (s === 2) B.cyl("plaster", 0.11, 0.16, 0.34, bX + 0.48, sy, -4.08, { col: "#F2CC8F" });
+    }
+
+    // Real leafy potted monstera plant (terracotta rimmed pot + dark soil + stems + angled flat leaves!)
+    const pX = -3.45, pZ = -2.85;
+    B.cyl("brick", 0.36, 0.26, 0.56, pX, 0, pZ, { col: "#BC6C25" });
+    B.tor("brick", 0.36, 0.045, pX, 0.56, pZ, { rx: Math.PI / 2, col: "#C97A36" });
+    B.cyl("planks", 0.31, 0.31, 0.04, pX, 0.53, pZ, { col: "#3B2718" });
+    const leafAngles = [0, 0.9, 1.8, 2.7, 3.6, 4.5, 5.4];
+    leafAngles.forEach((a, i) => {
+      const dist = 0.28 + (i % 2) * 0.18;
+      const ly = 0.92 + (i % 3) * 0.24;
+      B.bar("plaster", [pX, 0.55, pZ], [pX + Math.cos(a) * dist, ly, pZ + Math.sin(a) * dist], 0.025, { col: "#2B6B4F" });
+      B.ball("plaster", 0.24, pX + Math.cos(a) * (dist + 0.08), ly + 0.04, pZ + Math.sin(a) * (dist + 0.08), { s: [1.25, 0.18, 0.9], ry: -a, rz: 0.35, col: i % 2 ? "#3B9B6E" : "#2D7D59" });
+    });
+
+    // Warm hanging pendant ceiling lamp
+    B.cyl("metal", 0.025, 0.025, 0.85, 0, 4.35, -1.2, { col: "#3A325C" });
+    B.cyl("glow", 0.16, 0.52, 0.36, 0, 4.02, -1.2, { col: "#FFE599" });
+
     B.finish(living);
-    addDog(living, 2.45, 0.02, 0.85);
+    addDog(living, 2.45, 0.025, 0.92);
   }
 
   return {

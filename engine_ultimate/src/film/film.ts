@@ -156,9 +156,9 @@ const CHAPTERS: Chapter[] = [
     heroAt: [-0.85, 0, -1.5],
     rohanAt: [0.95, 0, -1.5],
     cams: [
-      { pos: [0.3, 1.65, 5.8], look: [0.3, 1.2, -1.5], fov: 44 },
-      { pos: [-2.5, 1.5, 4.4], look: [0.6, 1.15, -1.2], fov: 40 },
-      { pos: [2.9, 1.42, 4.2], look: [1.4, 0.75, 0.2], fov: 38 },
+      { pos: [0.35, 1.55, 4.9], look: [0.15, 1.32, -2.0], fov: 46 },
+      { pos: [-2.2, 1.48, 4.0], look: [0.4, 1.25, -1.6], fov: 40 },
+      { pos: [2.6, 1.42, 3.8], look: [1.1, 0.85, -0.2], fov: 38 },
     ],
   },
 ];
@@ -246,6 +246,9 @@ const buildCuts = (): Cut[] => {
             sat: ch.sat,
             exp: ch.exp,
             hemi: ch.hemi,
+            focus: ch.world === "highway" ? 12 : 5.8,
+            blur: ch.world === "reset" ? 5.5 : 4.2,
+            vignette: ch.world === "reset" ? 0.35 : 0.22,
             actors: makeActors(ch, ff, c),
           }),
         ),
