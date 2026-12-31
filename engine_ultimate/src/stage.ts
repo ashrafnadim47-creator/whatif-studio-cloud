@@ -13,6 +13,8 @@ import { FLAGPOLE, STUCK_BALL, school, yard } from "./world/school";
 import { street, town } from "./world/street";
 import { alive, backdrop, ground, plants, roads, type Alive } from "./world/nature";
 import { ball, helicopter } from "./world/props";
+import { buildExtraWorlds, type WorldId, type WorldSet } from "./world/scenes";
+export type { WorldId };
 
 export type V3 = [number, number, number];
 export type Actor = { spec?: Spec; pose?: Pose; cat?: CatPose; at: V3; h?: number; custom?: (ctx: { cam: THREE.PerspectiveCamera; sun: THREE.Vector3; L: P2; flat: boolean }) => THREE.Object3D; noShadow?: boolean; on?: string; ghost?: boolean; paper?: number; edge?: number; painter?: typeof CHARACTER.paint; smear?: number; draw?: (x: CanvasRenderingContext2D, K: number, L: P2) => void; box?: [number, number, number, number] };   // on = what he stands on when it is not the ground ("the bench"); ghost = off camera, only its shadow is seen; paper = the card stays at this heading (radians) and shows its edge; painter = another way of painting the same pose
@@ -23,7 +25,7 @@ export type Shot = {
   shadow?: { c: [number, number]; r: number };        // centre and half size of the shadow box
   actors?: Actor[]; heli?: { at: V3; ry: number; rz?: number; pilot?: { spec: Spec; pose: Pose } }; stuck?: boolean;
   focus?: number; blur?: number; keep?: number;                      // metres and px (1080 short side) of the disc at infinity
-  flat?: boolean; ao?: number; vignette?: number; grain?: number; exp?: number; roofCat?: boolean; tint?: string; hemi?: number; sat?: number;    // sat = saturation of the world only
+  flat?: boolean; ao?: number; vignette?: number; grain?: number; exp?: number; roofCat?: boolean; tint?: string; hemi?: number; sat?: number; world?: WorldId;    // sat = saturation of the world only; world = active 3D scene
 };
 /** a card is a drawing: seen from far above or below it leans back or forward so that it always faces the camera. Angle in radians, and the direction of its vertical axis */
 export const lean = (at: V3, h: number, cam: V3): number => Math.min(1, Math.max(0, (60 - h) / 25)) * Math.min(0.62, Math.max(-0.62, Math.atan2(cam[1] - (at[1] + h * 0.55), Math.hypot(cam[0] - at[0], cam[2] - at[2]))));   // the skyscraper sizes are only seen as cloth going past
@@ -40,14 +42,17 @@ const dirOf = (s: { az: number; el: number }) => { const a = (s.az * Math.PI) / 
 
 export class Stage {
   r: THREE.WebGLRenderer; scene = new THREE.Scene(); cam: THREE.PerspectiveCamera; comp: EffectComposer; ao = new AOEffect(); grade = new GradeEffect(); grain = new GrainEffect({ amount: 0.006, cellPx: 1.4 }); lens = new LensBlur({ maxCoC: 26 }); lensP: EffectPass[]; blurP: EffectPass; camBlur = new CamBlurEffect();
-  sun = new THREE.DirectionalLight("#FFF1D0", 1); hemi = new THREE.HemisphereLight("#CFE4FF", "#A9C77A", 1); front = new THREE.DirectionalLight("#FFE6BE", 0); /* low, shadowless light on the facades when the sun goes behind them */ live: Alive; tex: Tex; heli: ReturnType<typeof helicopter>; ball: THREE.Mesh; cards = new THREE.Group(); tint = new THREE.Color("#FFFFFF"); contact?: THREE.Texture; trash: { dispose: () => void }[] = []; cat: V3; sunv = new THREE.Vector3(...[-0.5, 0.6, 0.5]);
+  sun = new THREE.DirectionalLight("#FFF1D0", 1); hemi = new THREE.HemisphereLight("#CFE4FF", "#A9C77A", 1); front = new THREE.DirectionalLight("#FFE6BE", 0); /* low, shadowless light on the facades when the sun goes behind them */ live: Alive; tex: Tex; heli: ReturnType<typeof helicopter>; ball: THREE.Mesh; cards = new THREE.Group(); schoolGroup = new THREE.Group(); extra: WorldSet; tint = new THREE.Color("#FFFFFF"); contact?: THREE.Texture; trash: { dispose: () => void }[] = []; cat: V3; sunv = new THREE.Vector3(...[-0.5, 0.6, 0.5]);
   constructor(canvas: HTMLCanvasElement, W: number, H: number) {
     const t0 = performance.now(); this.r = new THREE.WebGLRenderer({ canvas, antialias: false, preserveDrawingBuffer: true, powerPreference: "high-performance", stencil: false, depth: false }); this.r.setPixelRatio(1); this.r.setSize(W, H, false); this.r.toneMapping = THREE.NoToneMapping; this.r.shadowMap.enabled = true; this.r.shadowMap.type = THREE.PCFSoftShadowMap;
     this.cam = new THREE.PerspectiveCamera(40, W / H, 0.2, 4000); this.scene.fog = new THREE.Fog("#BBDCF4", 70, 2500);
     this.tex = { ...paintAll(), clock: clockTex(), sign: textTex(NAMES.school, 1480, 210, "#1F7A7A", "#FFF3D0", 118, "#FFD88A"), mat: textTex("WELCOME", 512, 240, "#C96A3A", "#FFE9BD", 86, "#FFE9BD"), busTxt: textTex("SCHOOL BUS", 1024, 88, "#FFC219", "#2A2350", 74), busStop: textTex("BUS", 256, 256, "#1F7A7A", "#FFF3D0", 96, "#FFF3D0"), cafe: textTex(NAMES.cafe, 1024, 84, "#8A3B2A", "#FFE9BD", 66) };
-    const B = new Builder(this.tex), a = school(B), y = yard(B), s = street(B), t = town(B); roads(B); B.finish(this.scene); this.cat = s.cat;
-    ground(this.scene, this.tex); plants(this.scene, this.tex, t.trees, [...a.flowers, ...y.flowers, ...s.flowers], [...y.hedges, ...s.hedges]); backdrop(this.scene, this.sunv); this.live = alive(this.scene, this.tex, flagTex(), FLAGPOLE, this.sunv);
-    this.heli = helicopter(this.tex); this.heli.g.visible = false; this.scene.add(this.heli.g); this.ball = ball(STUCK_BALL); this.scene.add(this.ball);
+    const B = new Builder(this.tex), a = school(B), y = yard(B), s = street(B), t = town(B); roads(B); B.finish(this.schoolGroup); this.cat = s.cat;
+    ground(this.schoolGroup, this.tex); plants(this.schoolGroup, this.tex, t.trees, [...a.flowers, ...y.flowers, ...s.flowers], [...y.hedges, ...s.hedges]); backdrop(this.schoolGroup, this.sunv); this.live = alive(this.schoolGroup, this.tex, flagTex(), FLAGPOLE, this.sunv);
+    this.heli = helicopter(this.tex); this.heli.g.visible = false; this.schoolGroup.add(this.heli.g); this.ball = ball(STUCK_BALL); this.schoolGroup.add(this.ball);
+    this.scene.add(this.schoolGroup);
+    this.extra = buildExtraWorlds(this.tex);
+    for (const k of Object.keys(this.extra.groups) as Exclude<WorldId, "school">[]) { this.extra.groups[k].visible = false; this.scene.add(this.extra.groups[k]); }
     this.sun.castShadow = true; this.sun.shadow.bias = -0.0004; this.sun.shadow.normalBias = 0.03; this.sun.shadow.radius = 2.2; this.front.position.set(-60, 14, 100); this.scene.add(this.sun, this.sun.target, this.hemi, this.front, this.cards);
     this.comp = new EffectComposer(this.r, { multisampling: 0, frameBufferType: THREE.UnsignedByteType }); this.comp.addPass(new RenderPass(this.scene, this.cam)); this.lensP = [new EffectPass(this.cam, this.lens.pre), new EffectPass(this.cam, this.lens.main)]; for (const p of this.lensP) this.comp.addPass(p); this.blurP = new EffectPass(this.cam, this.camBlur); this.comp.addPass(this.blurP); const last = new EffectPass(this.cam, this.grade, this.grain); last.dithering = true; this.comp.addPass(last); this.comp.setSize(W, H, false);
     this.lens.edge = 0; this.lens.band = 0.08; this.lens.bandNear = 0.3; console.log("time: world built " + Math.round(performance.now() - t0) + " ms");
@@ -61,8 +66,13 @@ export class Stage {
     if (this.sun.shadow.mapSize.x !== size) { this.sun.shadow.mapSize.set(size, size); this.sun.shadow.map?.dispose(); this.sun.shadow.map = null as any; }
     q.left = q.bottom = -sh.r; q.right = q.top = sh.r; q.near = 1; q.far = 700; q.updateProjectionMatrix(); this.sun.target.position.set(sh.c[0], 0, sh.c[1]); this.sun.target.updateMatrixWorld(); this.sun.position.copy(this.sun.target.position).addScaledVector(S, 320); this.sun.castShadow = !flat;
     if (flat) { this.sun.position.copy(cam.position).sub(new THREE.Vector3(...c.look)).normalize().multiplyScalar(100).add(this.sun.target.position); this.sun.color.set("#ffffff"); this.sun.intensity = Math.PI * 0.32; this.hemi.color.set("#ffffff"); this.hemi.groundColor.set("#ffffff"); this.hemi.intensity = Math.PI * 0.6; } else { this.sun.color.set("#FFEFC8"); this.sun.intensity = Math.PI * 0.98 * SHADE.sun; this.hemi.color.set("#C4DCFF"); this.hemi.groundColor.set("#B4C784"); this.hemi.intensity = Math.PI * 0.45 * (shot.hemi ?? 1) * SHADE.fill; } this.front.intensity = flat ? 0 : Math.PI * 0.42 * Math.min(1, Math.max(0, (Math.abs(L0.sun!.az) - 66) / 30));
-    this.live(f, cam); this.ball.visible = shot.stuck !== false; this.heli.g.visible = !!shot.heli; let order = 10;
-    const list = [...(shot.actors ?? []), ...(shot.roofCat ? [{ cat: { shock: 1, look: [0, -0.3] }, at: this.cat, h: 0.75 } as Actor] : [])].sort((a, b) => new THREE.Vector3(...b.at).distanceTo(cam.position) - new THREE.Vector3(...a.at).distanceTo(cam.position));
+    const w: WorldId = shot.world ?? "school";
+    this.schoolGroup.visible = w === "school";
+    for (const k of Object.keys(this.extra.groups) as Exclude<WorldId, "school">[]) this.extra.groups[k].visible = w === k;
+    if (w === "school") { this.scene.background = null; (this.scene.fog as THREE.Fog).color.set("#BBDCF4"); (this.scene.fog as THREE.Fog).near = 70; (this.scene.fog as THREE.Fog).far = 2500; this.live(f, cam); this.ball.visible = shot.stuck !== false; this.heli.g.visible = !!shot.heli; }
+    else { const sc = this.extra.skyColors[w]; this.scene.background = new THREE.Color(sc.bg); (this.scene.fog as THREE.Fog).color.set(sc.fog); (this.scene.fog as THREE.Fog).near = sc.fogNear; (this.scene.fog as THREE.Fog).far = sc.fogFar; if (w === "bedroom" && this.extra.fanBlades) this.extra.fanBlades.rotation.y = f * 0.22; }
+    let order = 10;
+    const list = [...(shot.actors ?? []), ...(w === "school" && shot.roofCat ? [{ cat: { shock: 1, look: [0, -0.3] }, at: this.cat, h: 0.75 } as Actor] : [])].sort((a, b) => new THREE.Vector3(...b.at).distanceTo(cam.position) - new THREE.Vector3(...a.at).distanceTo(cam.position));
     if (shot.heli) { const h = this.heli.g; h.position.set(...shot.heli.at); h.rotation.set(0, shot.heli.ry, shot.heli.rz ?? 0); h.updateMatrixWorld(true); this.heli.spin(f); if (shot.heli.pilot) { const s = this.heli.seat.clone().applyMatrix4(h.matrixWorld), P = shot.heli.pilot, u = 1.0; this.card({ spec: P.spec, pose: P.pose, at: [s.x, s.y - (P.spec.H - 1.2) * u, s.z], h: P.spec.H * u, noShadow: true }, S, flat, 1, [P.spec.H - 1.62, 0.85]); } }
     for (const a of list) this.card(a, S, flat, order++);
     this.ao.set(cam, flat ? 0.35 : (shot.ao ?? 1)); const bl = shot.blur ?? 0; for (const p of this.lensP) p.enabled = bl > 0.2; this.lens.cInf = bl; this.lens.band = shot.keep ?? 0.08; this.lens.focus = shot.focus ?? 5; this.grade.set(shot.vignette ?? 0.2, shot.sat ?? 0.96, shot.exp ?? 1.13); this.grain.seed = f; this.grain.amount = shot.grain ?? 0.006;
