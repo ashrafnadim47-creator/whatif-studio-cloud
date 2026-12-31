@@ -1,0 +1,140 @@
+name: TOI Style USA — Full 1080p 30fps Fast Cloud Render
+
+on:
+  push:
+    branches: ["main"]
+    paths: ["TRIGGER_TOI_USA.txt"]
+  workflow_dispatch:
+    inputs:
+      project:
+        description: "Project folder inside engine_toi_usa/projects/"
+        required: false
+        default: "ep_iq_doubles"
+      shards:
+        description: "Number of parallel render runners"
+        required: false
+        default: "20"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: toi-usa-1080p-render
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      project: ${{ steps.info.outputs.project }}
+      total_frames: ${{ steps.info.outputs.total_frames }}
+      matrix: ${{ steps.info.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Compute 1080p 30fps shard matrix
+        id: info
+        working-directory: engine_toi_usa
+        env:
+          PROJ_IN: ${{ github.event.inputs.project }}
+          SHARDS_IN: ${{ github.event.inputs.shards }}
+        run: |
+          npm ci --no-audit --no-fund
+          PROJ="${PROJ_IN:-ep_iq_doubles}"
+          SHARDS="${SHARDS_IN:-20}"
+          PROJ="$PROJ" SHARDS="$SHARDS" node -e '
+            const fs = require("fs");
+            const { FPS } = require("./engine/core");
+            const S = require("./projects/" + process.env.PROJ + "/story.js");
+            const total = Math.round(S.DUR * FPS);
+            const n = parseInt(process.env.SHARDS || "20", 10) || 20;
+            const items = [];
+            for (let i = 0; i < n; i++) {
+              const start = Math.round((total * i) / n);
+              const end = Math.round((total * (i + 1)) / n);
+              if (start < end) items.push({ shard: String(i).padStart(2, "0"), start, end });
+            }
+            console.log(`project=${process.env.PROJ}, dur=${S.DUR}s, total=${total} frames @ ${FPS}fps, shards=${items.length}`);
+            const out = process.env.GITHUB_OUTPUT;
+            fs.appendFileSync(out, `project=${process.env.PROJ}\n`);
+            fs.appendFileSync(out, `total_frames=${total}\n`);
+            fs.appendFileSync(out, `matrix=${JSON.stringify(items)}\n`);
+          '
+
+  render:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.prepare.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: "engine_toi_usa/package-lock.json"
+      - name: Install FFmpeg & @napi-rs/canvas
+        working-directory: engine_toi_usa
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          npm ci --no-audit --no-fund
+      - name: Render shard ${{ matrix.shard }} (frames ${{ matrix.start }}-${{ matrix.end }}) at 1920x1080 30fps
+        working-directory: engine_toi_usa
+        env:
+          PROJ: ${{ needs.prepare.outputs.project }}
+          SHARD: ${{ matrix.shard }}
+          START: ${{ matrix.start }}
+          END: ${{ matrix.end }}
+        run: |
+          mkdir -p out/shards
+          node engine/render.js "projects/${PROJ}" part "$START" "$END" "out/shards/shard_${SHARD}.mp4"
+          ls -lh "out/shards/shard_${SHARD}.mp4"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: toi-shard-${{ matrix.shard }}
+          path: engine_toi_usa/out/shards/shard_${{ matrix.shard }}.mp4
+          retention-days: 3
+
+  finalize:
+    needs: [prepare, render]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install FFmpeg & Google API deps
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          pip install --quiet google-api-python-client google-auth
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: toi-shard-*
+          path: shards_all
+          merge-multiple: true
+      - name: Stitch all 20 shards + mux -14 LUFS master_audio.m4a
+        run: |
+          mkdir -p output
+          ls -1 shards_all/shard_*.mp4 | sort | awk '{print "file \x27"$0"\x27"}' > concat.txt
+          ffmpeg -y -f concat -safe 0 -i concat.txt -c copy video_only.mp4
+          ffmpeg -y -i video_only.mp4 -i engine_toi_usa/audio/master_audio.m4a \
+            -c:v copy -c:a copy -movflags +faststart -shortest \
+            output/IQ_DOUBLES_1080p_TOI_USA.mp4
+          ls -lh output/IQ_DOUBLES_1080p_TOI_USA.mp4
+      - name: Publish playable 1080p MP4 to GitHub Release (1-click download!)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="toi-usa-ep-iq-doubles-1080p"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --title "IQ Doubles — Full 16:22 1080p 30fps (TOI Style USA)" \
+              --notes "TRUE 1920x1080 30fps H.264 + -14.0 LUFS master audio (zero synth music, 37 real SFX)."
+          fi
+          gh release upload "$TAG" output/IQ_DOUBLES_1080p_TOI_USA.mp4 --clobber
