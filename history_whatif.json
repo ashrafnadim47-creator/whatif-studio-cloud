@@ -40,5 +40,14 @@
     "published": true,
     "hold_reason": "schoolyard_loop_audit_2026-12-31",
     "uploaded_at": "2026-12-31T06:43:17.808478+00:00"
+  },
+  {
+    "episode_id": "2026-12-31_ep06_one_hour_pause",
+    "folder_id": "1otV2sm20qx2nZpSohCxWv-VJV77PVqjZ",
+    "yt_video_id": "",
+    "title": "ep06 (pre-held: no shots.json on Drive, legacy loop fallback)",
+    "published": true,
+    "hold_reason": "missing_shots_json_prehold_2027-01-01",
+    "uploaded_at": "2027-01-01T07:15:00+00:00"
   }
 ]
