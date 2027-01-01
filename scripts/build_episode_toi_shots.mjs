@@ -3,7 +3,7 @@
  * into a TRUE ZERO-LOOP, GROUNDED, 1920x1080 30fps engine_toi_usa story.js!
  *
  * Usage:
- *   node scripts/build_episode_toi_shots.mjs --shots <shots.json> --out <story.js> --dur <seconds>
+ *   node scripts/build_episode_toi_shots.mjs --shots <shots.json> --out <story.js> --dur <seconds> [--custom-sets <custom_sets.js>]
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -15,6 +15,15 @@ const arg = (flag, fallback) => {
 
 const shotsPath = path.resolve(arg("--shots", ""));
 const outPath = path.resolve(arg("--out", ""));
+const customSetsArg = arg("--custom-sets", "");
+const autoCustomSets = path.join(path.dirname(shotsPath), "custom_sets.js");
+const customSetsSrc = customSetsArg ? path.resolve(customSetsArg) : (fs.existsSync(autoCustomSets) ? autoCustomSets : "");
+const hasCustomSets = Boolean(customSetsSrc && fs.existsSync(customSetsSrc));
+const customSetsRel = hasCustomSets ? "./custom_sets.js" : "";
+if (hasCustomSets) {
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  fs.copyFileSync(customSetsSrc, path.join(path.dirname(outPath), "custom_sets.js"));
+}
 const raw = JSON.parse(fs.readFileSync(shotsPath, "utf8").replace(/^\uFEFF/, ""));
 if (!Array.isArray(raw) || raw.length === 0) throw new Error("shots.json must be a non-empty JSON array");
 
@@ -26,6 +35,9 @@ const shots = raw
     end: Number(s.end),
     set: String(s.set || "corridor"),
     shot: String(s.shot || "wide"),
+    cam_move: String(s.cam_move || "dolly_in").toLowerCase(),
+    light_dir: String(s.light_dir || "left").toLowerCase(),
+    sfx: String(s.sfx || "").slice(0, 40),
     chars: Array.isArray(s.chars)
       ? s.chars.slice(0, 6).map((c) => ({
           name: String(c.name || "hero").toLowerCase(),
@@ -59,6 +71,65 @@ const hand = (t, k = 1) => ({ sx: noise(t * 0.9, 1) * 3.4 * k, sy: noise(t * 0.8
 const cam = o => new Camera(o);
 
 const RAW_SHOTS = ${JSON.stringify(shots)};
+
+// Optional episode-specific custom_sets.js loader (safe try/catch fallback)
+let CUSTOM_SETS = {};
+let CUSTOM_PROPS = {};
+${hasCustomSets ? `try {
+  const _cs = require('${customSetsRel}');
+  if (_cs && _cs.CUSTOM_SETS) CUSTOM_SETS = _cs.CUSTOM_SETS;
+  if (_cs && _cs.CUSTOM_PROPS) CUSTOM_PROPS = _cs.CUSTOM_PROPS;
+} catch (err) {
+  console.warn('[custom_sets.js] skipped due to load error:', err && err.message);
+}` : ""}
+
+function easeInOutCubic(x) {
+  const k = clamp(x, 0, 1);
+  return k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+}
+
+function applyCameraMove(c, s, t, u) {
+  const p = easeInOutCubic(u / Math.max(0.5, s.end - s.start));
+  let sc = 1.0, dx = 0, dy = 0, rot = 0;
+  switch (s.cam_move) {
+    case 'dolly_in': sc = lerp(1.0, 1.12, p); break;
+    case 'dolly_out': sc = lerp(1.12, 1.0, p); break;
+    case 'pan_left': sc = 1.08; dx = lerp(42, -42, p); break;
+    case 'pan_right': sc = 1.08; dx = lerp(-42, 42, p); break;
+    case 'track_char': sc = 1.06; dx = lerp(-32, 32, p); dy = Math.sin(t * 5.2) * 3; break;
+    case 'ots_left': sc = 1.14; dx = -38; dy = lerp(8, -6, p); break;
+    case 'ots_right': sc = 1.14; dx = 38; dy = lerp(8, -6, p); break;
+    case 'tilt_up': sc = 1.08; dy = lerp(34, -34, p); break;
+    case 'tilt_down': sc = 1.08; dy = lerp(-34, 34, p); break;
+    case 'crane_down': sc = lerp(1.12, 1.02, p); dy = lerp(-44, 10, p); break;
+    case 'dutch_shock': sc = lerp(1.06, 1.16, p); rot = lerp(-0.045, 0.035, p); break;
+    case 'handheld_shake': sc = 1.07; dx = noise(t * 14, 1) * 9; dy = noise(t * 13, 2) * 7; rot = noise(t * 9, 3) * 0.008; break;
+    case 'whip_pan': sc = 1.09; dx = u < 0.25 ? lerp(120, 0, u / 0.25) : 0; break;
+    case 'rack_focus': sc = lerp(1.04, 1.1, p); break;
+    default: sc = lerp(1.0, 1.06, p); break;
+  }
+  c.translate(W * 0.5 + dx, H * 0.5 + dy);
+  if (rot) c.rotate(rot);
+  c.scale(sc, sc);
+  c.translate(-W * 0.5, -H * 0.5);
+}
+
+function actionAnim(action, t, ci) {
+  switch (action) {
+    case 'walk': return walkFront(t * 2.1 + ci);
+    case 'run': return walkFront(t * 4.0 + ci);
+    case 'sit': case 'sit_down': return { bob: 14 + Math.sin(t * 1.4 + ci) * 2 };
+    case 'stand_up': return { bob: Math.max(0, 18 - (t % 2) * 18) };
+    case 'sleep': return { bob: 28 + Math.sin(t * 1.1) * 2, blink: 1 };
+    case 'wake_up': return { bob: 10, blink: blink(t, [0.4, 1.8]) };
+    case 'flinch': return { bob: Math.sin(t * 18) * 6, yaw: Math.sin(t * 15) * 0.12 };
+    case 'talk': case 'hand_gesture': return { bob: Math.sin(t * 4.5 + ci) * 4, yaw: Math.sin(t * 2.2 + ci) * 0.08 };
+    case 'lean_in': return { bob: -4 + Math.sin(t * 2) * 2 };
+    case 'turn_head': return { yaw: Math.sin(t * 1.6 + ci) * 0.45 };
+    case 'pickup_prop': case 'put_prop': return { bob: 12 + Math.sin(t * 3) * 8 };
+    default: return { bob: Math.sin(t * 1.8 + ci) * 2 };
+  }
+}
 
 function castName(n) {
   switch (n) {
@@ -218,6 +289,16 @@ function drawSet(c, s, t, u, idx) {
   const k = clamp(u / Math.max(0.5, s.end - s.start));
   const dir = idx % 2 === 0 ? 1 : -1;
 
+  // Render episode-specific custom_sets.js location if present
+  if (CUSTOM_SETS && typeof CUSTOM_SETS[s.set] === 'function') {
+    try {
+      CUSTOM_SETS[s.set](c, s, t, u, { W, H, INK, contactShadow, drawWoodenTable, fig, castName, expMap, actionAnim });
+      return;
+    } catch (err) {
+      console.warn('[CUSTOM_SETS] error on', s.set, err && err.message);
+    }
+  }
+
   if (s.shot === 'diagram' || s.set === 'void_diagram') {
     Q.voidBg(c, t, '#1E3A8A', '#1E1B4B', '#09071A');
     Q.ring(c, W * 0.5, H * 0.48, 170 + Math.sin(t * 2) * 18, '#38BDF8', 4);
@@ -316,6 +397,14 @@ function drawSet(c, s, t, u, idx) {
 }
 
 function drawProps(c, s, t) {
+  if (CUSTOM_PROPS && typeof CUSTOM_PROPS[s.prop] === 'function') {
+    try {
+      CUSTOM_PROPS[s.prop](c, s, t, { W, H, INK, contactShadow, drawWoodenTable });
+      return;
+    } catch (err) {
+      console.warn('[CUSTOM_PROPS] error on', s.prop, err && err.message);
+    }
+  }
   if (s.table && s.shot !== 'diagram' && s.set !== 'void_diagram' && s.shot !== 'closeup_face') {
     drawWoodenTable(c, H * 0.75, W * 0.19, W * 0.81);
     if (s.prop === 'chai_cups') { drawCup(c, W * 0.42, H * 0.72, 0.88, t); drawCup(c, W * 0.58, H * 0.72, 0.88, t + 1.1); }
@@ -342,6 +431,8 @@ function draw(cv, c, f) {
   c.globalAlpha = 1;
   c.filter = 'none';
   c.clearRect(0, 0, W, H);
+  c.save();
+  applyCameraMove(c, s, t, u);
   drawSet(c, s, t, u, i);
   if (s.mood === 'rain' || s.set === 'rain_street') {
     c.fillStyle = 'rgba(12,20,48,0.38)'; c.fillRect(0, 0, W, H);
@@ -352,6 +443,7 @@ function draw(cv, c, f) {
     c.fillStyle = g; c.fillRect(0, 0, W, H);
   }
   drawProps(c, s, t);
+  c.restore();
   F.grade(cv, c, f, { bloom: s.mood === 'sunset' ? 0.1 : s.mood === 'tension' ? 0.08 : 0.05 });
   drawHUD(c, s, t);
 }

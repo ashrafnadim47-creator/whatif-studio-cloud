@@ -179,7 +179,7 @@ def dest_for_episode_file(engine: Path, name: str) -> Path:
         return engine / "work" / "my_sfx.py"
     if low in ("vo.wav", "vo.mp3"):
         return engine / "public" / low
-    if low in ("meta.json", "words.json", "shots.json"):
+    if low in ("meta.json", "words.json", "shots.json", "custom_sets.js"):
         return engine / "work" / low
     if low in ("script", "script.txt"):
         return engine / "work" / "script.txt"
