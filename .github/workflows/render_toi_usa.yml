@@ -9,7 +9,7 @@ on:
       project:
         description: "Project folder inside engine_toi_usa/projects/"
         required: false
-        default: "ep05_ten_rupees"
+        default: "ep07_iq_nap"
       shards:
         description: "Number of parallel render runners"
         required: false
@@ -42,7 +42,7 @@ jobs:
           SHARDS_IN: ${{ github.event.inputs.shards }}
         run: |
           npm ci --no-audit --no-fund
-          PROJ="${PROJ_IN:-ep05_ten_rupees}"
+          PROJ="${PROJ_IN:-ep07_iq_nap}"
           SHARDS="${SHARDS_IN:-20}"
           PROJ="$PROJ" SHARDS="$SHARDS" node -e '
             const fs = require("fs");
@@ -125,7 +125,10 @@ jobs:
           mkdir -p output
           ls -1 shards_all/shard_*.mp4 | sort | awk '{print "file \x27"$0"\x27"}' > concat.txt
           ffmpeg -y -f concat -safe 0 -i concat.txt -c copy video_only.mp4
-          if [ "$PROJ" = "ep05_ten_rupees" ]; then
+          if [ "$PROJ" = "ep07_iq_nap" ]; then
+            AUDIO="engine_toi_usa/audio/ep07_master_audio.m4a"
+            OUT="output/EP07_IQ_NAP_15m36s_256SHOTS_1080p.mp4"
+          elif [ "$PROJ" = "ep05_ten_rupees" ]; then
             AUDIO="engine_toi_usa/audio/ep05_master_audio.m4a"
             OUT="output/EP05_TEN_RUPEES_19m42s_1080p_TOI.mp4"
           else
@@ -141,7 +144,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PROJ: ${{ needs.prepare.outputs.project }}
         run: |
-          if [ "$PROJ" = "ep05_ten_rupees" ]; then
+          if [ "$PROJ" = "ep07_iq_nap" ]; then
+            TAG="toi-usa-ep07-iq-nap-1080p"
+            TITLE="EP07 IQ Doubles Every Nap — Full 15:36 1080p 30fps (256 Exact Shots, 0 Loops)"
+            FILE="output/EP07_IQ_NAP_15m36s_256SHOTS_1080p.mp4"
+          elif [ "$PROJ" = "ep05_ten_rupees" ]; then
             TAG="toi-usa-ep05-ten-rupees-1080p"
             TITLE="EP05 Har Ek Kadam Par ₹10 — Full 19:42 1080p 30fps (TOI + FARAZ Grounded)"
             FILE="output/EP05_TEN_RUPEES_19m42s_1080p_TOI.mp4"

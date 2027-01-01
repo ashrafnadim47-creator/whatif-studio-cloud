@@ -1,0 +1,364 @@
+/**
+ * Converts ANY Gemini Web shots.json (250-350 exact 2.5-5.0s shots)
+ * into a TRUE ZERO-LOOP, GROUNDED, 1920x1080 30fps engine_toi_usa story.js!
+ *
+ * Usage:
+ *   node scripts/build_episode_toi_shots.mjs --shots <shots.json> --out <story.js> --dur <seconds>
+ */
+import fs from "node:fs";
+import path from "node:path";
+
+const arg = (flag, fallback) => {
+  const i = process.argv.indexOf(flag);
+  return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : fallback;
+};
+
+const shotsPath = path.resolve(arg("--shots", ""));
+const outPath = path.resolve(arg("--out", ""));
+const raw = JSON.parse(fs.readFileSync(shotsPath, "utf8").replace(/^\uFEFF/, ""));
+if (!Array.isArray(raw) || raw.length === 0) throw new Error("shots.json must be a non-empty JSON array");
+
+const shots = raw
+  .filter((s) => Number.isFinite(Number(s.start)) && Number.isFinite(Number(s.end)) && Number(s.end) > Number(s.start))
+  .sort((a, b) => Number(a.start) - Number(b.start))
+  .map((s) => ({
+    start: Number(s.start),
+    end: Number(s.end),
+    set: String(s.set || "corridor"),
+    shot: String(s.shot || "wide"),
+    chars: Array.isArray(s.chars)
+      ? s.chars.slice(0, 6).map((c) => ({
+          name: String(c.name || "hero").toLowerCase(),
+          x: Number.isFinite(Number(c.x)) ? Math.max(0.14, Math.min(0.86, Number(c.x))) : 0.5,
+          exp: String(c.exp || "neutral").toLowerCase(),
+          action: String(c.action || "idle").toLowerCase(),
+        }))
+      : [{ name: "hero", x: 0.5, exp: "neutral", action: "idle" }],
+    table: Boolean(s.table),
+    prop: String(s.prop || ""),
+    prop_text: String(s.prop_text || "").slice(0, 40),
+    hud_value: String(s.hud_value || "").slice(0, 28),
+    timer: String(s.timer || "").slice(0, 10),
+    mood: String(s.mood || "day").toLowerCase(),
+  }));
+
+const dur = Number(arg("--dur", String(shots[shots.length - 1].end)));
+
+const code = `// AUTO-GENERATED from shots.json (${shots.length} exact shots, 0 loops!)
+// Engine: FARAZ + toi-style-usa GROUNDED 1920x1080 30fps
+const E = '../../engine/';
+const { W, H, Camera, clamp, lerp, ease, noise, hash } = require(E + 'core');
+const C = require(E + 'character'), S = require(E + 'sets'), F = require(E + 'fx');
+const Q = require('../../library/usa.js');
+const { place, blink, walkFront, walkSide } = C;
+const { fig } = Q;
+
+const INK = '#210063';
+const DUR = ${dur.toFixed(3)};
+const hand = (t, k = 1) => ({ sx: noise(t * 0.9, 1) * 3.4 * k, sy: noise(t * 0.8, 2) * 2.4 * k, roll: noise(t * 0.5, 3) * 0.0022 * k });
+const cam = o => new Camera(o);
+
+const RAW_SHOTS = ${JSON.stringify(shots)};
+
+function castName(n) {
+  switch (n) {
+    case 'noah': case 'kunal': case 'friend': return 'noah';
+    case 'ethan': case 'bystander': return 'ethan';
+    case 'chase': case 'rohan': case 'classmate': return 'chase';
+    case 'teacher': case 'sir': case 'grown_up': return 'teacher';
+    case 'dad': case 'papa': return 'dad';
+    case 'mom': case 'maa': return 'mom';
+    case 'emma': return 'emma';
+    case 'lily': case 'sister': return 'lily';
+    default: return 'hero';
+  }
+}
+
+function expMap(e) {
+  switch (e) {
+    case 'shock': case 'wow': return 'shock';
+    case 'smile': case 'happy': return 'smile';
+    case 'smirk': return 'smirk';
+    case 'sly': return 'sly';
+    case 'worried': case 'sad': case 'scared': return 'worried';
+    case 'soft': return 'soft';
+    default: return 'neutral';
+  }
+}
+
+function contactShadow(c, x, y, rx, ry = 14, a = 0.48) {
+  c.save();
+  const g = c.createRadialGradient(x, y, 2, x, y, rx);
+  g.addColorStop(0, \`rgba(18,8,45,\${a})\`); g.addColorStop(0.6, \`rgba(18,8,45,\${a * 0.45})\`); g.addColorStop(1, 'rgba(18,8,45,0)');
+  c.fillStyle = g; c.beginPath(); c.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); c.fill();
+  c.restore();
+}
+
+function drawWoodenTable(c, yTop, wLeft, wRight) {
+  c.save();
+  c.fillStyle = '#4A2511'; c.strokeStyle = INK; c.lineWidth = 5;
+  c.fillRect(wLeft + 48, yTop + 42, 34, H - yTop); c.strokeRect(wLeft + 48, yTop + 42, 34, H - yTop);
+  c.fillRect(wRight - 82, yTop + 42, 34, H - yTop); c.strokeRect(wRight - 82, yTop + 42, 34, H - yTop);
+  const g = c.createLinearGradient(0, yTop - 36, 0, yTop + 48);
+  g.addColorStop(0, '#B46934'); g.addColorStop(0.55, '#8A4820'); g.addColorStop(1, '#5D2D12');
+  c.fillStyle = g; c.beginPath();
+  c.moveTo(wLeft + 70, yTop - 36); c.lineTo(wRight - 70, yTop - 36);
+  c.lineTo(wRight, yTop + 34); c.lineTo(wLeft, yTop + 34); c.closePath(); c.fill(); c.stroke();
+  c.fillStyle = '#6B3416'; c.fillRect(wLeft, yTop + 34, wRight - wLeft, 24); c.strokeRect(wLeft, yTop + 34, wRight - wLeft, 24);
+  c.strokeStyle = 'rgba(255,220,160,0.48)'; c.lineWidth = 4;
+  c.beginPath(); c.moveTo(wLeft + 78, yTop - 32); c.lineTo(wRight - 78, yTop - 32); c.stroke();
+  c.restore();
+}
+
+function drawCup(c, x, y, s, t) {
+  contactShadow(c, x, y + 26 * s, 32 * s, 9 * s, 0.52);
+  c.save(); c.translate(x, y); c.scale(s, s);
+  c.strokeStyle = INK; c.lineWidth = 4.5; c.lineJoin = 'round';
+  const g = c.createLinearGradient(-28, 0, 28, 0);
+  g.addColorStop(0, '#E7D5C0'); g.addColorStop(0.45, '#FFF8EE'); g.addColorStop(1, '#C4A88E');
+  c.fillStyle = g; c.beginPath(); c.moveTo(-26, -40); c.lineTo(26, -40); c.lineTo(19, 24); c.lineTo(-19, 24); c.closePath(); c.fill(); c.stroke();
+  c.fillStyle = '#92400E'; c.beginPath(); c.ellipse(0, -38, 24, 6.5, 0, 0, Math.PI * 2); c.fill(); c.stroke();
+  c.fillStyle = '#D97706'; c.fillRect(-21, -12, 42, 13);
+  c.strokeStyle = 'rgba(255,248,230,0.68)'; c.lineWidth = 4; c.lineCap = 'round';
+  for (const sx of [-9, 8]) { c.beginPath(); c.moveTo(sx, -50); c.bezierCurveTo(sx - 10, -76, sx + 10 + Math.sin(t * 3 + sx) * 5, -98, sx, -122); c.stroke(); }
+  c.restore();
+}
+
+function drawThali(c, x, y, s) {
+  contactShadow(c, x, y + 8 * s, 68 * s, 14 * s, 0.5);
+  c.save(); c.translate(x, y); c.scale(s, s);
+  c.fillStyle = '#CBD5E1'; c.strokeStyle = INK; c.lineWidth = 4.5;
+  c.beginPath(); c.ellipse(0, 0, 62, 18, 0, 0, Math.PI * 2); c.fill(); c.stroke();
+  c.fillStyle = '#F59E0B'; c.beginPath(); c.ellipse(-20, -4, 18, 9, 0, 0, Math.PI * 2); c.fill(); c.stroke();
+  c.fillStyle = '#D97706'; c.beginPath(); c.ellipse(22, -2, 22, 10, 0.1, 0, Math.PI * 2); c.fill(); c.stroke();
+  c.restore();
+}
+
+function drawTestPaper(c, x, y, s, txt) {
+  c.save(); c.translate(x, y); c.rotate(-0.04); c.scale(s, s);
+  c.fillStyle = 'rgba(18,8,45,0.22)'; c.beginPath(); c.roundRect(-165, -205, 340, 420, 12); c.fill();
+  c.fillStyle = '#FFFEF7'; c.strokeStyle = INK; c.lineWidth = 6;
+  c.beginPath(); c.roundRect(-170, -210, 340, 420, 12); c.fill(); c.stroke();
+  c.strokeStyle = '#93C5FD'; c.lineWidth = 3;
+  for (let i = -140; i <= 160; i += 40) { c.beginPath(); c.moveTo(-150, i); c.lineTo(150, i); c.stroke(); }
+  const fs = Math.min(42, Math.max(22, Math.floor(380 / Math.max(6, (txt || 'EXAM').length))));
+  c.fillStyle = '#DC2626'; c.font = \`900 \${fs}px sans-serif\`; c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.fillText(txt || 'EXAM', 0, -20);
+  c.restore();
+}
+
+function drawPhoneCard(c, x, y, s, title, sub, col = '#2563EB') {
+  c.save(); c.translate(x, y); c.scale(s, s);
+  c.fillStyle = 'rgba(18,8,45,0.26)'; c.beginPath(); c.roundRect(-244, -104, 500, 220, 28); c.fill();
+  c.fillStyle = '#0F172A'; c.strokeStyle = INK; c.lineWidth = 7;
+  c.beginPath(); c.roundRect(-250, -110, 500, 220, 28); c.fill(); c.stroke();
+  c.fillStyle = col; c.beginPath(); c.roundRect(-228, -88, 456, 52, 16); c.fill();
+  c.fillStyle = '#FFFFFF'; c.font = '800 24px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.fillText(title || 'UPDATE', 0, -62);
+  c.font = '900 34px sans-serif'; c.fillText(sub || '', 0, 28);
+  c.restore();
+}
+
+function drawClock(c, x, y, r, t) {
+  c.save(); c.translate(x, y);
+  c.fillStyle = '#FFFDF5'; c.strokeStyle = INK; c.lineWidth = 8;
+  c.beginPath(); c.arc(0, 0, r, 0, Math.PI * 2); c.fill(); c.stroke();
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2 - Math.PI / 2;
+    c.strokeStyle = INK; c.lineWidth = i % 3 === 0 ? 6 : 3;
+    c.beginPath(); c.moveTo(Math.cos(a) * r * 0.78, Math.sin(a) * r * 0.78); c.lineTo(Math.cos(a) * r * 0.9, Math.sin(a) * r * 0.9); c.stroke();
+  }
+  const ma = t * 1.1 - Math.PI / 2, ha = t * 0.15 - Math.PI / 2 + 1.2;
+  c.strokeStyle = INK; c.lineWidth = 8; c.lineCap = 'round';
+  c.beginPath(); c.moveTo(0, 0); c.lineTo(Math.cos(ha) * r * 0.48, Math.sin(ha) * r * 0.48); c.stroke();
+  c.strokeStyle = '#DC2626'; c.lineWidth = 5;
+  c.beginPath(); c.moveTo(0, 0); c.lineTo(Math.cos(ma) * r * 0.72, Math.sin(ma) * r * 0.72); c.stroke();
+  c.restore();
+}
+
+function drawRain(c, t, n = 120) {
+  c.save(); c.strokeStyle = 'rgba(195,225,255,0.55)'; c.lineWidth = 3; c.lineCap = 'round';
+  for (let i = 0; i < n; i++) {
+    const x = (hash(i * 3) * (W + 300) - t * 280 + 4000) % (W + 200) - 100;
+    const y = (hash(i * 7 + 11) * (H + 200) + t * 1200) % (H + 160) - 80;
+    c.beginPath(); c.moveTo(x, y); c.lineTo(x - 18, y + 52); c.stroke();
+  }
+  c.restore();
+}
+
+function drawHUD(c, s, t) {
+  if (s.hud_value) {
+    const since = Math.max(0, t - s.start);
+    const sc = since < 0.08 ? 1.12 : since < 0.16 ? 1.04 : 1.0;
+    c.save(); c.translate(48, 42); c.scale(sc, sc);
+    c.font = '800 32px sans-serif'; c.textAlign = 'left'; c.textBaseline = 'middle';
+    const pw = Math.max(210, Math.ceil(c.measureText(s.hud_value).width) + 88);
+    c.fillStyle = 'rgba(20,12,50,0.24)'; c.beginPath(); c.roundRect(0, 6, pw, 66, 33); c.fill();
+    c.fillStyle = '#FFFFFF'; c.beginPath(); c.roundRect(0, 0, pw, 66, 33); c.fill();
+    c.strokeStyle = INK; c.lineWidth = 3.5; c.stroke();
+    c.fillStyle = s.mood === 'tension' ? '#DC2626' : s.mood === 'night' || s.mood === 'rain' ? '#7C3AED' : '#2563EB';
+    c.beginPath(); c.arc(34, 33, 13, 0, Math.PI * 2); c.fill();
+    c.fillStyle = '#1B1464'; c.fillText(s.hud_value, 62, 34);
+    c.restore();
+  }
+  if (s.timer) {
+    const pulse = Math.sin(t * 12) > 0 ? 1.08 : 0.98;
+    c.save(); c.translate(W - 220, 42); c.scale(pulse, pulse);
+    c.fillStyle = '#DC2626'; c.strokeStyle = INK; c.lineWidth = 3.5;
+    c.beginPath(); c.roundRect(0, 0, 172, 66, 33); c.fill(); c.stroke();
+    c.fillStyle = '#FFFFFF'; c.font = '900 32px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText(s.timer, 86, 34);
+    c.restore();
+  }
+}
+
+function drawSet(c, s, t, u, idx) {
+  const isClose = s.shot === 'closeup_face' || s.shot === 'reaction';
+  const blur = isClose ? 6.5 : 0;
+  const k = clamp(u / Math.max(0.5, s.end - s.start));
+  const dir = idx % 2 === 0 ? 1 : -1;
+
+  if (s.shot === 'diagram' || s.set === 'void_diagram') {
+    Q.voidBg(c, t, '#1E3A8A', '#1E1B4B', '#09071A');
+    Q.ring(c, W * 0.5, H * 0.48, 170 + Math.sin(t * 2) * 18, '#38BDF8', 4);
+    Q.ring(c, W * 0.5, H * 0.48, 285 + Math.cos(t * 1.6) * 24, '#A78BFA', 3);
+    if (s.shot !== 'prop_insert') {
+      c.fillStyle = '#FFFFFF'; c.font = '900 54px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillText(s.prop_text || s.hud_value || 'ANALYSIS', W * 0.5, H * 0.48);
+    }
+    return;
+  }
+
+  switch (s.set) {
+    case 'corridor': {
+      const cm = cam({ x: lerp(-0.18 * dir, 0.14 * dir, k), y: isClose ? 1.08 : 0.78, z: isClose ? 0.42 : 0.14, yaw: 0.04 * dir, pitch: isClose ? 0.02 : 0.08, f: isClose ? 1.38 : 1.12, ...hand(t) });
+      S.corridor(c, cm, { blur, farR: 340 });
+      s.chars.slice(0, isClose ? 1 : 4).forEach((ch, ci) => {
+        const nm = castName(ch.name);
+        const wx = isClose ? 0 : (ch.x - 0.5) * 2.8;
+        place(c, cm, nm, { x: wx, z: isClose ? 2.75 : 3.0 + (ci % 2) * 0.35 }, { exp: expMap(ch.exp), ...(ch.action === 'walk' || ch.action === 'run' ? walkFront(t * 2.1 + ci) : {}), blink: blink(t, [1.2 + ci]) }, { sun: 0.85, shade: 0.14 });
+      });
+      return;
+    }
+    case 'classroom': {
+      const cm = cam({ x: lerp(-0.22 * dir, 0.18 * dir, k), y: 1.3, z: isClose ? 0.15 : -0.22, yaw: 0.05 * dir, pitch: -0.02, f: isClose ? 1.4 : 1.18, ...hand(t, 0.5) });
+      Q.classroom(c, cm, t, { blur });
+      Q.seats(c, cm, t, {});
+      s.chars.slice(0, isClose ? 1 : 4).forEach((ch, ci) => {
+        const nm = castName(ch.name);
+        place(c, cm, nm, { x: isClose ? 0 : (ch.x - 0.5) * 2.4, z: isClose ? 2.55 : nm === 'teacher' ? 5.0 : 2.5 + ci * 0.25 }, { exp: expMap(ch.exp), bob: ch.action === 'sit' ? 10 : 0, yaw: (0.5 - ch.x) * 0.6 }, { sun: 0.68 });
+      });
+      return;
+    }
+    case 'board': {
+      Q.boardWall(c, t, (q) => {
+        q.fillStyle = '#FFFFFF'; q.font = '800 56px sans-serif'; q.textAlign = 'center'; q.textBaseline = 'middle';
+        q.fillText(s.prop_text || s.hud_value || 'IQ × 2', W * 0.5, H * 0.40);
+      });
+      if (!isClose) s.chars.slice(0, 2).forEach((ch) => fig(c, castName(ch.name), W * ch.x, H * 0.96, 0.98, { exp: expMap(ch.exp), yaw: (0.5 - ch.x) * 0.6 }));
+      return;
+    }
+    case 'bedroom': {
+      c.fillStyle = s.mood === 'day' ? '#2A3A6A' : '#161F42'; c.fillRect(0, 0, W, H);
+      c.save(); c.translate(W * 0.5, H * 0.52); c.scale(isClose ? 1.32 : 1.14, isClose ? 1.32 : 1.14); Q.bed(c, t, { who: 'hero' }); c.restore();
+      return;
+    }
+    case 'kitchen':
+    case 'night_kitchen': {
+      const night = s.set === 'night_kitchen' || s.mood === 'night';
+      const cm = cam({ x: lerp(-0.16 * dir, 0.14 * dir, k), y: 1.24, z: isClose ? 0.12 : -0.16, yaw: 0.03 * dir, pitch: 0.01, f: isClose ? 1.38 : 1.18, ...hand(t, 0.4) });
+      if (night) Q.nightKitchen(c, cm, t); else Q.kitchen(c, cm, t, {});
+      s.chars.slice(0, isClose ? 1 : 3).forEach((ch, ci) => {
+        place(c, cm, castName(ch.name), { x: isClose ? 0 : (ch.x - 0.5) * 2.2, z: isClose ? 2.75 : 2.95 + ci * 0.12 }, { exp: expMap(ch.exp), yaw: (0.5 - ch.x) * 0.55 }, night ? { tint: '#4e6db8', amt: 0.24 } : { sun: 0.72 });
+      });
+      return;
+    }
+    case 'bus': {
+      const cm = cam({ x: lerp(-0.12 * dir, 0.12 * dir, k), y: 1.18, z: isClose ? 0.15 : -0.1, yaw: 0.03 * dir, pitch: 0.02, f: isClose ? 1.38 : 1.15, ...hand(t, 0.8) });
+      Q.bus(c, cm, t, {});
+      s.chars.slice(0, isClose ? 1 : 3).forEach((ch, ci) => {
+        place(c, cm, castName(ch.name), { x: isClose ? 0 : (ch.x - 0.5) * 2.0, z: isClose ? 2.75 : 3.0 + ci * 0.1 }, { exp: expMap(ch.exp), bob: 75 + Math.sin(t * 8 + ci) * 3 }, {});
+      });
+      return;
+    }
+    case 'terrace': {
+      Q.terrace(c, t, {});
+      const haze = c.createLinearGradient(0, H * 0.28, 0, H * 0.82);
+      haze.addColorStop(0, 'rgba(255,150,90,0.16)'); haze.addColorStop(1, 'rgba(48,18,68,0.30)');
+      c.fillStyle = haze; c.fillRect(0, 0, W, H);
+      s.chars.slice(0, isClose ? 1 : 3).forEach((ch) => {
+        const px = isClose ? W * 0.5 : W * ch.x;
+        contactShadow(c, px, H * 0.90, 96, 17, 0.55);
+        fig(c, castName(ch.name), px, H * 0.90, isClose ? 1.24 : 0.94, { exp: expMap(ch.exp), yaw: (0.5 - ch.x) * 0.5 });
+      });
+      return;
+    }
+    case 'stadium': {
+      Q.stadium(c, t, { crowd: true, score: [21, 20], clock: s.timer || '0:12', post: true });
+      s.chars.slice(0, isClose ? 1 : 3).forEach((ch) => {
+        const px = isClose ? W * 0.5 : W * ch.x;
+        contactShadow(c, px, H * 0.90, 94, 16, 0.52);
+        fig(c, castName(ch.name), px, H * 0.90, isClose ? 1.24 : 0.92, { exp: expMap(ch.exp), yaw: (0.5 - ch.x) * 0.5 });
+      });
+      return;
+    }
+    default: {
+      // street, highway, chai_stall, rain_street
+      const night = s.mood === 'night' || s.mood === 'rain' || s.set === 'rain_street';
+      Q.suburb(c, t, { night, lit: night, x: -((idx * 85 + u * (s.set === 'highway' ? 120 : 35)) % 560), hoop: s.set === 'street' });
+      s.chars.slice(0, isClose ? 1 : 3).forEach((ch, ci) => {
+        const px = isClose ? W * 0.5 : W * ch.x;
+        contactShadow(c, px, H * 0.89, 92, 16, 0.54);
+        fig(c, castName(ch.name), px, H * 0.89, isClose ? 1.22 : 0.88, { ...(ch.action === 'run' || ch.action === 'walk' ? walkSide(t * (ch.action === 'run' ? 4.2 : 2.3) + ci, 1, 205, C.BODY[castName(ch.name)] || C.BODY.hero) : {}), exp: expMap(ch.exp), yaw: (0.5 - ch.x) * 0.6 });
+      });
+    }
+  }
+}
+
+function drawProps(c, s, t) {
+  if (s.table && s.shot !== 'diagram' && s.set !== 'void_diagram' && s.shot !== 'closeup_face') {
+    drawWoodenTable(c, H * 0.75, W * 0.19, W * 0.81);
+    if (s.prop === 'chai_cups') { drawCup(c, W * 0.42, H * 0.72, 0.88, t); drawCup(c, W * 0.58, H * 0.72, 0.88, t + 1.1); }
+    if (s.prop === 'dal_roti_thali') { drawThali(c, W * 0.40, H * 0.73, 0.92); drawThali(c, W * 0.60, H * 0.73, 0.92); }
+  }
+  if (s.shot === 'prop_insert') {
+    const cy = s.table ? H * 0.25 : H * 0.48;
+    const sc = s.table ? 0.72 : 1.0;
+    if (s.prop === 'test_paper') drawTestPaper(c, W * 0.5, s.table ? H * 0.34 : H * 0.52, s.table ? 0.78 : 1.05, s.prop_text);
+    else if (s.prop === 'clock') drawClock(c, W * 0.5, cy, s.table ? 120 : 210, t);
+    else if (s.prop === 'phone_card' || s.prop === 'rule_card') drawPhoneCard(c, W * 0.5, cy, sc, s.prop === 'rule_card' ? 'RULE ALERT' : 'NOTIFICATION', s.prop_text || s.hud_value, s.mood === 'tension' ? '#DC2626' : '#2563EB');
+    else if (s.prop_text) drawPhoneCard(c, W * 0.5, cy, sc * 0.95, s.set.toUpperCase(), s.prop_text, '#2563EB');
+  } else if (s.prop === 'phone_card' && s.prop_text) {
+    drawPhoneCard(c, W * 0.73, H * 0.30, 0.62, 'ALERT', s.prop_text, s.mood === 'tension' ? '#DC2626' : '#16A34A');
+  }
+}
+
+function draw(cv, c, f) {
+  const t = f / 30;
+  let i = 0;
+  for (let k = 0; k < RAW_SHOTS.length; k++) if (t >= RAW_SHOTS[k].start - 1e-6) i = k; else break;
+  const s = RAW_SHOTS[i], u = Math.max(0, t - s.start);
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.globalAlpha = 1;
+  c.filter = 'none';
+  c.clearRect(0, 0, W, H);
+  drawSet(c, s, t, u, i);
+  if (s.mood === 'rain' || s.set === 'rain_street') {
+    c.fillStyle = 'rgba(12,20,48,0.38)'; c.fillRect(0, 0, W, H);
+    drawRain(c, t, 140);
+  } else if (s.mood === 'tension') {
+    const g = c.createRadialGradient(W * 0.5, H * 0.5, 180, W * 0.5, H * 0.5, 920);
+    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(220,38,38,0.22)');
+    c.fillStyle = g; c.fillRect(0, 0, W, H);
+  }
+  drawProps(c, s, t);
+  F.grade(cv, c, f, { bloom: s.mood === 'sunset' ? 0.1 : s.mood === 'tension' ? 0.08 : 0.05 });
+  drawHUD(c, s, t);
+}
+
+module.exports = { DUR, SHOTS: RAW_SHOTS.map(s => [s.start, null, {}]), draw };
+`;
+
+fs.mkdirSync(path.dirname(outPath), { recursive: true });
+fs.writeFileSync(outPath, code, "utf8");
+console.log(`BUILT ${outPath} (${shots.length} exact shots, dur=${dur.toFixed(2)}s)`);
