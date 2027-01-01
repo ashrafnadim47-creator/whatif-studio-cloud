@@ -38,6 +38,63 @@ const findFirst = (names) => {
 const voPath = findFirst(["vo.mp3", "vo.wav"]);
 const metaPath = findFirst(["meta.json"]);
 const shotsPath = findFirst(["shots.json"]);
+const customSetsPath = findFirst(["custom_sets.js"]);
+
+const BUILTIN_SETS = new Set([
+  "bedroom",
+  "corridor",
+  "classroom",
+  "board",
+  "chai_stall",
+  "kitchen",
+  "night_kitchen",
+  "street",
+  "highway",
+  "bus",
+  "terrace",
+  "stadium",
+  "rain_street",
+  "void_diagram",
+]);
+const BUILTIN_PROPS = new Set([
+  "phone_card",
+  "test_paper",
+  "chai_cups",
+  "dal_roti_thali",
+  "treadmill",
+  "clock",
+  "rule_card",
+  "paper_plane",
+  "cat",
+]);
+
+let hasCustomSets = false;
+let customSetKeys = new Set();
+let customPropKeys = new Set();
+if (customSetsPath) {
+  try {
+    const csDest = path.join(engDir, "src", "film", "custom_sets.js");
+    fs.mkdirSync(path.dirname(csDest), { recursive: true });
+    fs.copyFileSync(customSetsPath, csDest);
+    hasCustomSets = true;
+
+    // Best-effort dynamic import to discover exported CUSTOM_SETS / CUSTOM_PROPS keys
+    const mod = await import(`file://${customSetsPath.replace(/\\/g, "/")}?t=${Date.now()}`);
+    if (mod && mod.CUSTOM_SETS && typeof mod.CUSTOM_SETS === "object") {
+      customSetKeys = new Set(Object.keys(mod.CUSTOM_SETS));
+    }
+    if (mod && mod.CUSTOM_PROPS && typeof mod.CUSTOM_PROPS === "object") {
+      customPropKeys = new Set(Object.keys(mod.CUSTOM_PROPS));
+    }
+    console.log(
+      `Loaded custom_sets.js: ${customSetKeys.size} custom sets (${[...customSetKeys].join(", ") || "none"}), ${customPropKeys.size} custom props (${[...customPropKeys].join(", ") || "none"})`,
+    );
+  } catch (err) {
+    console.warn(`[CUSTOM_SETS WARNING] Failed to inspect custom_sets.js (${err.message}); keeping file copied for runtime import.`);
+  }
+} else {
+  console.warn("[CUSTOM_SETS WARNING] No custom_sets.js found in episode folder; only built-in sets/props are available.");
+}
 
 const meta = metaPath
   ? JSON.parse(fs.readFileSync(metaPath, "utf8").replace(/^\uFEFF/, ""))
@@ -96,6 +153,28 @@ if (shotsData && shotsData.length > 0) {
     mood: String(s.mood || "day").toLowerCase(),
   }));
 
+  // Audit shots.json against built-in + custom_sets.js registry so silent repeats never happen!
+  const missingSets = new Map();
+  const missingProps = new Map();
+  for (const s of compactShots) {
+    if (!BUILTIN_SETS.has(s.set) && !customSetKeys.has(s.set)) {
+      missingSets.set(s.set, (missingSets.get(s.set) || 0) + 1);
+    }
+    if (s.prop && !BUILTIN_PROPS.has(s.prop) && !customPropKeys.has(s.prop)) {
+      missingProps.set(s.prop, (missingProps.get(s.prop) || 0) + 1);
+    }
+  }
+  if (missingSets.size > 0) {
+    console.warn(
+      `[REGISTRY WARNING] Unknown set(s) in shots.json (not in BUILTIN_SETS or custom_sets.js): ${[...missingSets.entries()].map(([k, n]) => `${k} (${n} shots)`).join(", ")}`,
+    );
+  }
+  if (missingProps.size > 0) {
+    console.warn(
+      `[REGISTRY WARNING] Unknown prop(s) in shots.json (not in BUILTIN_PROPS or custom_sets.js): ${[...missingProps.entries()].map(([k, n]) => `${k} (${n} shots)`).join(", ")}`,
+    );
+  }
+
   // Map distinct 3D world offsets per set so cuts physically move around the 3D world!
   outFilm = `// AUTO-GENERATED from shots.json by scripts/build_episode_ultimate.mjs (ZERO modulo loops!)
 // Shots: ${compactShots.length} | Duration: ${durSec.toFixed(2)}s (${totalFrames} frames @ ${fps}fps)
@@ -106,6 +185,18 @@ import { clockFace, dust, rainCloud, signInsert } from "../inserts";
 import { pose, stance } from "../puppet";
 import { close, insert, medium, over, wide } from "../shots";
 import { CLASSMATE, FRIEND, GROWN_UP, HERO, PAPA, SISTER } from "./cast";
+${hasCustomSets ? `// @ts-ignore — episode-supplied custom_sets.js module
+import * as CustomMod from "./custom_sets";` : `const CustomMod: { CUSTOM_SETS?: Record<string, any>; CUSTOM_PROPS?: Record<string, any> } = {};`}
+
+const CUSTOM_SETS: Record<string, any> = (CustomMod && (CustomMod as any).CUSTOM_SETS) || {};
+const CUSTOM_PROPS: Record<string, any> = (CustomMod && (CustomMod as any).CUSTOM_PROPS) || {};
+const WARNED_MISSING = new Set<string>();
+const warnMissing = (kind: "set" | "prop", name: string) => {
+  const key = \`\${kind}:\${name}\`;
+  if (!name || WARNED_MISSING.has(key)) return;
+  WARNED_MISSING.add(key);
+  console.warn(\`[FILM REGISTRY WARNING] Missing \${kind} "\${name}" — not found in built-in registry or custom_sets.js!\`);
+};
 
 type SpecShot = {
   f0: number;
@@ -178,15 +269,52 @@ const faceFor = (exp: string, f: number) => {
 };
 
 const buildCuts = (): Cut[] => SHOTS.map((s, idx) => {
-  const anchor: V3 = SET_ANCHOR[s.set] || SET_ANCHOR.corridor;
+  const customSetEntry = CUSTOM_SETS[s.set];
+  const isKnownSet = Object.prototype.hasOwnProperty.call(SET_ANCHOR, s.set) || Boolean(customSetEntry);
+  if (!isKnownSet) warnMissing("set", s.set);
+
+  const customPropEntry = s.prop ? CUSTOM_PROPS[s.prop] : undefined;
+  if (s.prop && !customPropEntry && !["clock", "phone_card", "test_paper", "chai_cups", "dal_roti_thali", "treadmill", "rule_card", "paper_plane", "cat"].includes(s.prop)) {
+    warnMissing("prop", s.prop);
+  }
+
+  const anchor: V3 =
+    (customSetEntry && Array.isArray(customSetEntry.anchor) ? customSetEntry.anchor : undefined) ||
+    SET_ANCHOR[s.set] ||
+    SET_ANCHOR.corridor;
   const side: 1 | -1 = idx % 2 === 0 ? 1 : -1;
   const isRain = s.mood === "rain" || s.set === "rain_street";
   const isNight = s.mood === "night" || s.set === "night_kitchen";
   const isSunset = s.mood === "sunset" || s.set === "terrace";
   const sat = isRain ? 0.96 : isNight ? 1.02 : isSunset ? 1.24 : 1.18;
 
+  const resolveCustomActors = (fnOrVal: any, ctx: any): Actor[] => {
+    try {
+      if (typeof fnOrVal === "function") {
+        const res = fnOrVal(ctx);
+        if (Array.isArray(res)) return res;
+        if (res && typeof res === "object") {
+          if (Array.isArray(res.actors)) return res.actors;
+          if ("spec" in res || "kind" in res) return [res as Actor];
+        }
+      } else if (Array.isArray(fnOrVal)) {
+        return fnOrVal;
+      }
+    } catch (err) {
+      console.warn(\`[CUSTOM_SETS ERROR] \${s.set}/\${s.prop}:\`, err);
+    }
+    return [];
+  };
+
   // Prop insert / clock / diagram cut
   if (s.shot === "prop_insert" || s.shot === "diagram") {
+    if (customPropEntry) {
+      const pCam: Cam = { pos: [anchor[0] + 0.25 * side, 1.38, anchor[2] + 2.15], look: [anchor[0], 1.18, anchor[2] - 0.3], fov: 32 };
+      return shot(\`sh_\${idx}_cprop\`, s.f0, { size: "insert", quiet: true }, (ff) => still(pCam, ff), (ff, t, c) => ({
+        sat, blur: 11, focus: 2.3,
+        actors: resolveCustomActors(customPropEntry, { s, anchor, f: ff, t, cam: c, side, idx }),
+      }));
+    }
     if (s.prop === "clock") {
       const fr = insert([-0.12, 6.94, 2.3], 0.9, { from: 14 * side });
       return shot(\`sh_\${idx}_clk\`, s.f0, { size: "insert", quiet: true }, (ff) => still(fr.cam, ff), (_ff, t) => ({
@@ -234,6 +362,12 @@ const buildCuts = (): Cut[] => SHOTS.map((s, idx) => {
         actors.push({ spec: cast.spec, at: pos, pose: p });
         if (ch.name === "hero" && s.mood === "tension") actors.push(...dust(pos, cast.h, ff % 16));
       });
+      if (customSetEntry) {
+        actors.push(...resolveCustomActors(customSetEntry.render || customSetEntry, { s, anchor, f: ff, t: _t, cam: c, side, idx }));
+      }
+      if (customPropEntry) {
+        actors.push(...resolveCustomActors(customPropEntry, { s, anchor, f: ff, t: _t, cam: c, side, idx }));
+      }
       if (isRain) actors.push(rainCloud([anchor[0], 3.55, anchor[2] - 0.4], 1.25, ff, ff % 96 < 4 ? 1 : 0));
       return { sat, roofCat: s.shot === "wide" && !isNight, actors };
     },
