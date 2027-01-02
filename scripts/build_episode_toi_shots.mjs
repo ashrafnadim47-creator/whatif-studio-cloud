@@ -22,7 +22,13 @@ const hasCustomSets = Boolean(customSetsSrc && fs.existsSync(customSetsSrc));
 const customSetsRel = hasCustomSets ? "./custom_sets.js" : "";
 if (hasCustomSets) {
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
-  fs.copyFileSync(customSetsSrc, path.join(path.dirname(outPath), "custom_sets.js"));
+  let csSrc = fs.readFileSync(customSetsSrc, "utf8").replace(/^\uFEFF/, "");
+  // Support both ESM (`export const CUSTOM_SETS`) and CommonJS (`module.exports`)
+  if (/\bexport\s+const\s+CUSTOM_/.test(csSrc)) {
+    csSrc = csSrc.replace(/\bexport\s+const\s+/g, "const ");
+    csSrc += `\nmodule.exports = { CUSTOM_SETS: typeof CUSTOM_SETS !== 'undefined' ? CUSTOM_SETS : {}, CUSTOM_PROPS: typeof CUSTOM_PROPS !== 'undefined' ? CUSTOM_PROPS : {} };\n`;
+  }
+  fs.writeFileSync(path.join(path.dirname(outPath), "custom_sets.js"), csSrc, "utf8");
 }
 const raw = JSON.parse(fs.readFileSync(shotsPath, "utf8").replace(/^\uFEFF/, ""));
 if (!Array.isArray(raw) || raw.length === 0) throw new Error("shots.json must be a non-empty JSON array");
@@ -283,17 +289,145 @@ function drawHUD(c, s, t) {
   }
 }
 
+function renderCustomSetObj(c, spec, s, t, u) {
+  const isClose = s.shot === 'closeup_face' || s.shot === 'reaction';
+  const horizonY = isClose ? H * 0.62 : H * 0.68;
+  const wallTop = spec.wallTop || '#1F2937';
+  const wallBot = spec.wallBottom || '#374151';
+  const floorCol = spec.floor || '#4B3621';
+  const accent = spec.accent || '#3B82F6';
+  const pLight = spec.practicalLight || '#FFE599';
+  const amb = spec.ambientTint || 'rgba(200,220,255,0.12)';
+  const elems = Array.isArray(spec.elements) ? spec.elements : [];
+  const secMot = Array.isArray(spec.secondaryMotion) ? spec.secondaryMotion : [];
+
+  // 1) Wall gradient + ceiling molding
+  const wg = c.createLinearGradient(0, 0, 0, horizonY);
+  wg.addColorStop(0, wallTop); wg.addColorStop(1, wallBot);
+  c.fillStyle = wg; c.fillRect(0, 0, W, horizonY);
+  c.fillStyle = 'rgba(0,0,0,0.22)'; c.fillRect(0, 0, W, 38);
+  c.fillStyle = 'rgba(0,0,0,0.18)'; c.fillRect(0, horizonY - 22, W, 22);
+
+  // 2) Floor gradient + perspective lines
+  const fg = c.createLinearGradient(0, horizonY, 0, H);
+  fg.addColorStop(0, floorCol); fg.addColorStop(1, '#1A1412');
+  c.fillStyle = fg; c.fillRect(0, horizonY, W, H - horizonY);
+  c.strokeStyle = 'rgba(0,0,0,0.24)'; c.lineWidth = 3;
+  for (let i = -4; i <= 4; i++) {
+    c.beginPath(); c.moveTo(W * 0.5 + i * 160, horizonY); c.lineTo(W * 0.5 + i * 440, H); c.stroke();
+  }
+
+  // 3) Side perspective walls / framing pillars
+  c.fillStyle = 'rgba(0,0,0,0.16)';
+  c.beginPath(); c.moveTo(0, 0); c.lineTo(W * 0.12, 60); c.lineTo(W * 0.12, horizonY - 12); c.lineTo(0, horizonY + 80); c.closePath(); c.fill();
+  c.beginPath(); c.moveTo(W, 0); c.lineTo(W * 0.88, 60); c.lineTo(W * 0.88, horizonY - 12); c.lineTo(W, horizonY + 80); c.closePath(); c.fill();
+
+  // 4) Procedural architectural elements driven by Gemini's elements array
+  elems.slice(0, 5).forEach((el, ei) => {
+    const key = String(el || '').toLowerCase();
+    const xSlot = W * (0.20 + (ei % 4) * 0.19);
+    c.save(); c.strokeStyle = INK; c.lineWidth = 4.5;
+    if (key.includes('window') || key.includes('door')) {
+      c.fillStyle = s.mood === 'night' || s.mood === 'rain' ? '#1E293B' : '#BFDBFE';
+      c.beginPath(); c.roundRect(xSlot - 85, 150, 170, key.includes('door') ? horizonY - 170 : 280, 10); c.fill(); c.stroke();
+      c.strokeStyle = 'rgba(255,255,255,0.45)'; c.lineWidth = 3;
+      c.beginPath(); c.moveTo(xSlot, 150); c.lineTo(xSlot, key.includes('door') ? horizonY - 20 : 430); c.stroke();
+    } else if (key.includes('shelf') || key.includes('bookshel') || key.includes('cabinet') || key.includes('rack')) {
+      c.fillStyle = '#3E2723'; c.beginPath(); c.roundRect(xSlot - 95, 180, 190, 340, 8); c.fill(); c.stroke();
+      for (let r = 0; r < 4; r++) {
+        const ry = 235 + r * 72;
+        c.fillStyle = accent; c.fillRect(xSlot - 82, ry - 26, 26, 26);
+        c.fillStyle = '#E5E7EB'; c.fillRect(xSlot - 48, ry - 34, 22, 34);
+        c.fillStyle = pLight; c.fillRect(xSlot - 16, ry - 22, 42, 22);
+        c.fillStyle = '#5D4037'; c.fillRect(xSlot - 92, ry, 184, 12); c.strokeRect(xSlot - 92, ry, 184, 12);
+      }
+    } else if (key.includes('board') || key.includes('menu') || key.includes('map') || key.includes('screen') || key.includes('framed')) {
+      c.fillStyle = key.includes('chalk') || key.includes('menu') ? '#1F2D27' : '#0F172A';
+      c.beginPath(); c.roundRect(xSlot - 125, 165, 250, 165, 10); c.fill(); c.stroke();
+      c.strokeStyle = accent; c.lineWidth = 4; c.strokeRect(xSlot - 110, 180, 220, 135);
+      c.fillStyle = pLight; c.font = '800 22px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillText(String(spec.label || s.set).toUpperCase().slice(0, 18), xSlot, 248);
+    } else if (key.includes('lamp') || key.includes('bulb') || key.includes('light')) {
+      c.strokeStyle = INK; c.lineWidth = 4; c.beginPath(); c.moveTo(xSlot, 0); c.lineTo(xSlot, 120); c.stroke();
+      c.fillStyle = pLight; c.beginPath(); c.arc(xSlot, 132, 22, 0, Math.PI * 2); c.fill(); c.stroke();
+    } else if (key.includes('clock')) {
+      drawClock(c, xSlot, 200, 48, t);
+    }
+    c.restore();
+  });
+
+  // 5) Subtle room nameplate (diegetic wall sign, top-center)
+  if (spec.label && !isClose) {
+    c.save();
+    c.fillStyle = accent; c.strokeStyle = INK; c.lineWidth = 4;
+    c.beginPath(); c.roundRect(W * 0.5 - 170, 56, 340, 46, 12); c.fill(); c.stroke();
+    c.fillStyle = '#FFFFFF'; c.font = '800 22px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText(String(spec.label).toUpperCase().slice(0, 24), W * 0.5, 79);
+    c.restore();
+  }
+
+  // 6) Volumetric practical light cone + ambient wash
+  const cone = c.createRadialGradient(W * 0.5, 110, 30, W * 0.5, horizonY * 0.9, 680);
+  cone.addColorStop(0, pLight + (pLight.startsWith('#') && pLight.length === 7 ? '55' : ''));
+  cone.addColorStop(1, 'rgba(0,0,0,0)');
+  c.fillStyle = cone; c.fillRect(0, 0, W, H);
+  c.fillStyle = amb; c.globalAlpha = 0.09; c.fillRect(0, 0, W, H); c.globalAlpha = 1;
+
+  // 7) Live secondary motion (dust motes, ceiling fan, steam, passing lights)
+  if (secMot.some(m => String(m).includes('dust') || String(m).includes('light'))) {
+    c.save(); c.fillStyle = 'rgba(255,248,220,0.45)';
+    for (let i = 0; i < 22; i++) {
+      const mx = (hash(i * 13) * W + t * (12 + (i % 5) * 3)) % W;
+      const my = (hash(i * 19) * horizonY + Math.sin(t * 1.4 + i) * 18 + horizonY) % horizonY;
+      c.beginPath(); c.arc(mx, my, 2.5 + (i % 3), 0, Math.PI * 2); c.fill();
+    }
+    c.restore();
+  }
+  if (secMot.some(m => String(m).includes('fan'))) {
+    c.save(); c.translate(W * 0.5, 34); c.scale(1, 0.25); c.rotate(t * 6.5);
+    c.fillStyle = '#334155'; c.strokeStyle = INK; c.lineWidth = 4;
+    for (let b = 0; b < 3; b++) { c.rotate((Math.PI * 2) / 3); c.fillRect(0, -14, 155, 28); }
+    c.restore();
+  }
+  if (secMot.some(m => String(m).includes('steam'))) {
+    c.save(); c.strokeStyle = 'rgba(255,250,240,0.34)'; c.lineWidth = 5; c.lineCap = 'round';
+    for (let sIdx = 0; sIdx < 3; sIdx++) {
+      const sx = W * (0.3 + sIdx * 0.2);
+      c.beginPath(); c.moveTo(sx, horizonY - 40);
+      c.bezierCurveTo(sx - 18, horizonY - 110, sx + 18 + Math.sin(t * 2 + sIdx) * 12, horizonY - 180, sx, horizonY - 240);
+      c.stroke();
+    }
+    c.restore();
+  }
+
+  // 8) Characters with directional contact shadows + extended living actions
+  const shadowOff = s.light_dir === 'right' ? -18 : s.light_dir === 'left' ? 18 : 0;
+  s.chars.slice(0, isClose ? 1 : 4).forEach((ch, ci) => {
+    const px = isClose ? W * 0.5 : W * ch.x;
+    const py = isClose ? H * 0.94 : H * 0.90;
+    contactShadow(c, px + shadowOff, py, isClose ? 118 : 92, 16, 0.54);
+    const anim = actionAnim(ch.action, t, ci);
+    fig(c, castName(ch.name), px, py, isClose ? 1.24 : 0.92, { ...anim, exp: expMap(ch.exp), yaw: (0.5 - ch.x) * 0.55 });
+  });
+}
+
 function drawSet(c, s, t, u, idx) {
   const isClose = s.shot === 'closeup_face' || s.shot === 'reaction';
   const blur = isClose ? 6.5 : 0;
   const k = clamp(u / Math.max(0.5, s.end - s.start));
   const dir = idx % 2 === 0 ? 1 : -1;
 
-  // Render episode-specific custom_sets.js location if present
-  if (CUSTOM_SETS && typeof CUSTOM_SETS[s.set] === 'function') {
+  // Render episode-specific custom_sets.js location (function OR declarative object!)
+  const csEntry = CUSTOM_SETS && CUSTOM_SETS[s.set];
+  if (csEntry) {
     try {
-      CUSTOM_SETS[s.set](c, s, t, u, { W, H, INK, contactShadow, drawWoodenTable, fig, castName, expMap, actionAnim });
-      return;
+      if (typeof csEntry === 'function') {
+        csEntry(c, s, t, u, { W, H, INK, contactShadow, drawWoodenTable, fig, castName, expMap, actionAnim });
+        return;
+      } else if (typeof csEntry === 'object') {
+        renderCustomSetObj(c, csEntry, s, t, u);
+        return;
+      }
     } catch (err) {
       console.warn('[CUSTOM_SETS] error on', s.set, err && err.message);
     }
